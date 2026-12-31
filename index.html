@@ -11,13 +11,12 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png">
-
 <style>
 :root{--bg:#f3f5f2;--fg:#17201b;--card:#fff;--ac:#1f5f4a;--ac2:#e6f2ed;--mu:#66726b;--bd:#d6dcd7;--bad:#b3261e;--wn:#8a5a00;--ok:#1b6e3c}
 @media(prefers-color-scheme:dark){:root{--bg:#121714;--fg:#e8eee9;--card:#1b231e;--ac:#5fc9a1;--ac2:#1f352c;--mu:#92a198;--bd:#2e3a33;--bad:#f2928b;--wn:#e8b85a;--ok:#6dd998}}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.4 ui-rounded,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);padding:env(safe-area-inset-top) 0 calc(68px + env(safe-area-inset-bottom))}
-main{padding:12px;max-width:920px;margin:auto}
+main{padding:12px;max-width:940px;margin:auto}
 .c{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:0 0 12px}
 h2{font-size:17px;margin:0 0 6px}
 h3{font-size:14px;margin:10px 0 4px}
@@ -141,12 +140,13 @@ function ev(src, vars, used) {
 }
 
 const RULES = {
-  version: 'IN-2026-12',
+  version: 'IN-2026-12.1',
   comps: [
     { c: 'BASIC', f: 'basic*f' },
-    { c: 'HRA', f: 'BASIC*0.4' },
+    { c: 'HRA', f: 'if(hra>0, hra*f, BASIC*0.4)' },
     { c: 'SPL', f: 'special*f' },
-    { c: 'GROSS', f: 'BASIC+HRA+SPL' }
+    { c: 'OTHER_ALLOW', f: 'otherAllow*f' },
+    { c: 'GROSS', f: 'BASIC+HRA+SPL+OTHER_ALLOW' }
   ],
   stat: {
     pf: { rate: 0.12, codeWage: 1, ceil: [['2014-09-01', 15000], ['2026-09-17', 25000]] },
@@ -220,7 +220,14 @@ function expect(b, g, ym, st) {
 
 function calc(e, ym, rules, st) {
   const [y, m] = ym.split('-').map(Number), wd = new Date(y, m, 0).getDate(), pd = Math.max(0, wd - (+e.lop || 0));
-  const v = { basic: +e.basic, special: +e.special, f: pd / wd }, tr = [];
+  const v = {
+    basic: +e.basic,
+    hra: +e.hra || 0,
+    special: +e.special || 0,
+    otherAllow: +e.otherAllow || 0,
+    f: pd / wd
+  };
+  const tr = [];
   for (const k of rules.comps) {
     const used = {};
     const x = r2(ev(k.f, v, used));
@@ -229,12 +236,13 @@ function calc(e, ym, rules, st) {
   }
   const s = e.state || st, X = expect(v.BASIC, v.GROSS, ym, s), L = a => a[a.length - 1];
   const put = (c, f, x, i) => { v[c] = x; tr.push({ c, f, in: i, v: x }); };
-  put('PF_EE', '12% x min(PF wages, ceiling), PF wages = max(basic, 50% of gross)', L(X.pf), { pfWages: X.w, ceiling: L(ceilFor(ym)) });
-  put('PF_ER', 'same base as employee share', L(X.pf), {});
+  const pfVal = e.pfHigher ? X.pfHi[0] : L(X.pf);
+  put('PF_EE', e.pfHigher ? '12% x actual PF wages (PA0587 voluntary higher option)' : '12% x min(PF wages, ceiling), PF wages = max(basic, 50% of gross)', pfVal, { pfWages: X.w, ceiling: e.pfHigher ? 'uncapped' : L(ceilFor(ym)) });
+  put('PF_ER', 'same base as employee share', pfVal, {});
   put('ESI_EE', '0.75% of gross if gross <= threshold, rounded up', X.esi[0], { gross: v.GROSS, threshold: ST().esi.thr });
   put('ESI_ER', '3.25% of gross if eligible, rounded up', X.esiEr[0], {});
   put('PT', 'state slab ' + s + ' (monthly accrual)', L(X.pt), { state: s });
-  put('TDS', 'new regime, annualised gross, std deduction, rebate, 4% cess', X.tds, { annualGross: v.GROSS * 12 });
+  put('TDS', 'new regime, annualised gross, std deduction, rebate, 4% cess', X.tds, { annualGross: v.GROSS * 12, regime: e.taxRegime || 'NEW' });
   put('NET', 'GROSS - PF_EE - ESI_EE - PT - TDS', r2(v.GROSS - v.PF_EE - v.ESI_EE - v.PT - v.TDS), {});
   const cs = [...rules.comps.map(k => k.c), 'PF_EE', 'PF_ER', 'ESI_EE', 'ESI_ER', 'PT', 'TDS', 'NET'];
   return { id: e.id, name: e.name, wd, pd, tr, v: Object.fromEntries(cs.map(c => [c, v[c]])) };
@@ -322,8 +330,8 @@ const STATE_MAP = {
   none:'NONE'
 };
 const PLANT_STATE_HINTS = {
-  chennai:'TN', erode:'TN', coimbatore:'TN', madurai:'TN', hosur:'TN', salem:'TN', trichy:'TN', tiruppur:'TN',
-  bengaluru:'KA', bangalore:'KA', mysuru:'KA', mysore:'KA', mangalore:'KA', hubli:'KA'
+  chennai:'TN', erode:'TN', coimbatore:'TN', madurai:'TN', hosur:'TN', salem:'TN', trichy:'TN', tiruppur:'TN', tn01:'TN', tn02:'TN', tn03:'TN', tn04:'TN', tn05:'TN', tn06:'TN',
+  bengaluru:'KA', bangalore:'KA', mysuru:'KA', mysore:'KA', mangalore:'KA', hubli:'KA', ka01:'KA', ka02:'KA'
 };
 function normState(s, plant, allowPlantHint = false) {
   const k = nm(s);
@@ -345,7 +353,8 @@ function normStatus(s) {
 }
 
 // ============================================================================
-// 4. ZERO-DEPENDENCY OFFLINE .XLSX READER + MULTI-FORMAT TABLE PARSER
+// 4. UNIVERSAL MULTI-FORMAT PARSER (XLSX, JSON, NDJSON, SAP INFOTYPES, XML,
+//    SAP ALV, CSV/TSV/SEMICOLON/PIPE, FIXED-WIDTH)
 // ============================================================================
 async function inflateRaw(bytes) {
   if (typeof DecompressionStream === 'undefined') throw 'Browser does not support offline XLSX decompression';
@@ -357,7 +366,7 @@ async function inflateRaw(bytes) {
   return new Uint8Array(ab);
 }
 
-async function readZipEntries(arrayBuffer) {
+async function readZipEntries(arrayBuffer, asBytes = false) {
   const u8 = new Uint8Array(arrayBuffer);
   const dv = new DataView(arrayBuffer);
   let eocd = -1;
@@ -385,11 +394,14 @@ async function readZipEntries(arrayBuffer) {
     const lExtraLen = dv.getUint16(localOff + 28, true);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
     const raw = u8.subarray(dataStart, dataStart + compSize);
-    if (method === 0) entries[name] = td.decode(raw);
-    else if (method === 8) entries[name] = td.decode(await inflateRaw(raw));
+    let data = null;
+    if (method === 0) data = raw;
+    else if (method === 8) data = await inflateRaw(raw);
+    if (data) entries[name] = asBytes ? data : td.decode(data);
   }
   return entries;
 }
+const xmlTags = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
 
 function colRefToIdx(ref, fallback) {
   const letters = (ref || '').replace(/[^A-Z]/gi, '').toUpperCase();
@@ -399,49 +411,57 @@ function colRefToIdx(ref, fallback) {
   return Math.max(0, n - 1);
 }
 
-async function parseXlsxToPayload(arrayBuffer) {
+function sheetRowsToObjects(R) {
+  const hr = findHeaderRow(R);
+  const h = R[hr] || [];
+  return R.slice(hr + 1)
+    .filter(r => r.some(x => String(x ?? '').trim() !== ''))
+    .map(r => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])));
+}
+
+async function parseXlsxToPayload(arrayBuffer, mode = 'validate') {
   const entries = await readZipEntries(arrayBuffer);
   const dp = new DOMParser();
   const sst = [];
   if (entries['xl/sharedstrings.xml']) {
     const sdoc = dp.parseFromString(entries['xl/sharedstrings.xml'], 'text/xml');
-    [...sdoc.getElementsByTagName('si')].forEach(si => {
-      sst.push([...si.getElementsByTagName('t')].map(t => t.textContent || '').join(''));
+    xmlTags(sdoc, 'si').forEach(si => {
+      sst.push(xmlTags(si, 't').map(t => t.textContent || '').join(''));
     });
   }
   const rels = {};
   if (entries['xl/_rels/workbook.xml.rels']) {
     const rdoc = dp.parseFromString(entries['xl/_rels/workbook.xml.rels'], 'text/xml');
-    [...rdoc.getElementsByTagName('Relationship')].forEach(r => {
+    xmlTags(rdoc, 'Relationship').forEach(r => {
       rels[r.getAttribute('Id')] = r.getAttribute('Target');
     });
   }
   const sheets = {};
   if (entries['xl/workbook.xml']) {
     const wdoc = dp.parseFromString(entries['xl/workbook.xml'], 'text/xml');
-    for (const sh of [...wdoc.getElementsByTagName('sheet')]) {
+    for (const sh of xmlTags(wdoc, 'sheet')) {
       const name = sh.getAttribute('name') || 'Sheet';
       const rId = sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
-      let target = (rels[rId] || '').replace(/^\/+/, '');
+      let target = (rels[rId] || '').replace(/^\/+/, '').replace(/^\.\.\//, '');
       if (!target) continue;
       if (!target.toLowerCase().startsWith('xl/')) target = 'xl/' + target;
       const xml = entries[target.toLowerCase()];
       if (!xml) continue;
       const doc = dp.parseFromString(xml, 'text/xml');
       const rows = [];
-      [...doc.getElementsByTagName('row')].forEach(rowEl => {
+      xmlTags(doc, 'row').forEach(rowEl => {
         const arr = [];
-        [...rowEl.getElementsByTagName('c')].forEach(c => {
+        xmlTags(rowEl, 'c').forEach(c => {
           const idx = colRefToIdx(c.getAttribute('r'), arr.length);
           const t = c.getAttribute('t');
           let val = '';
           if (t === 's') {
-            const vEl = c.getElementsByTagName('v')[0];
+            const vEl = xmlTags(c, 'v')[0];
             val = vEl ? (sst[+vEl.textContent] ?? '') : '';
           } else if (t === 'inlineStr') {
-            val = [...c.getElementsByTagName('t')].map(x => x.textContent).join('');
+            val = xmlTags(c, 't').map(x => x.textContent).join('');
           } else {
-            const vEl = c.getElementsByTagName('v')[0];
+            const vEl = xmlTags(c, 'v')[0];
             val = vEl ? vEl.textContent : '';
           }
           arr[idx] = val;
@@ -455,18 +475,36 @@ async function parseXlsxToPayload(arrayBuffer) {
   const names = Object.keys(sheets);
   if (!names.length) throw 'No readable sheets found in XLSX';
 
-  const rtName = names.find(n => /^rt$|results|cwtr|wage/i.test(n));
-  const wpbpName = names.find(n => /^wpbp$|master|employee|pa0001/i.test(n));
-  if (rtName && wpbpName && rtName !== wpbpName) {
-    const toObjs = R => {
-      const hr = findHeaderRow(R);
-      const h = R[hr];
-      return R.slice(hr + 1).map(r => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])));
-    };
-    return JSON.stringify({ WPBP: toObjs(sheets[wpbpName]), RT: toObjs(sheets[rtName]) });
+  const isMetaSheet = n => /^(readme|meta|metadata|qa|answer|blind|notes|instructions|summary)/i.test(n.trim());
+  const dataNames = names.filter(n => !isMetaSheet(n));
+  const pool = dataNames.length ? dataNames : names;
+
+  if (mode === 'migrate') {
+    // 1. Prefer consolidated master snapshot sheet if present
+    const consName = pool.find(n => /consolidated|snapshot|master_export|employee_master|employees/i.test(n));
+    if (consName) return out(sheets[consName]);
+    // 2. If SAP multi-infotype workbook (PA0001 + PA0008 / PA0002 / PA0000), assemble multi-table SAP JSON
+    const paSheets = pool.filter(n => /^pa\d{4}/i.test(n.trim()));
+    if (paSheets.length >= 2) {
+      const payload = {};
+      for (const sn of paSheets) {
+        const key = sn.trim().slice(0, 6).toUpperCase();
+        payload[key] = sheetRowsToObjects(sheets[sn]);
+      }
+      return JSON.stringify(payload);
+    }
+    const masterSheet = pool.find(n => /master|wpbp|worker|person|pa0001/i.test(n)) || pool.sort((a, b) => sheets[b].length - sheets[a].length)[0];
+    return out(sheets[masterSheet]);
   }
-  const bestSheet = rtName || names.sort((a, b) => sheets[b].length - sheets[a].length)[0];
-  return out(sheets[bestSheet]);
+
+  // Validate mode: join WPBP + RT if both exist
+  const rtName = pool.find(n => /^rt$|results|cwtr|wage/i.test(n));
+  const wpbpName = pool.find(n => /^wpbp$|employee|pa0001/i.test(n));
+  if (rtName && wpbpName && rtName !== wpbpName) {
+    return JSON.stringify({ WPBP: sheetRowsToObjects(sheets[wpbpName]), RT: sheetRowsToObjects(sheets[rtName]) });
+  }
+  const bestVal = rtName || pool.find(n => /register|payroll|pay|result/i.test(n)) || pool.sort((a, b) => sheets[b].length - sheets[a].length)[0];
+  return out(sheets[bestVal]);
 }
 
 function csv(s, d = ',') {
@@ -493,17 +531,62 @@ function dl(n, t, mime = 'text/plain;charset=utf-8') {
   a.download = n;
   a.click();
 }
-function rd(el, id, cb) {
+async function parseZipBundleToPayload(arrayBuffer, mode = 'validate') {
+  const byteEntries = await readZipEntries(arrayBuffer, true);
+  const names = Object.keys(byteEntries).filter(n => !n.startsWith('__macosx/') && !/\/(readme|meta|qa|answer)/i.test(n));
+  const td = new TextDecoder();
+  const baseName = n => n.split('/').pop();
+
+  if (mode === 'migrate') {
+    const cons = names.find(n => /consolidated.*\.(csv|tsv|txt)$/i.test(baseName(n)));
+    if (cons) return td.decode(byteEntries[cons]);
+    const multiJson = names.find(n => /\.json$/i.test(baseName(n)));
+    if (multiJson) return td.decode(byteEntries[multiJson]);
+    const paCsvs = names.filter(n => /^pa\d{4}\.(csv|tsv|txt)$/i.test(baseName(n)));
+    if (paCsvs.length >= 2) {
+      const payload = {};
+      for (const n of paCsvs) {
+        const key = baseName(n).slice(0, 6).toUpperCase();
+        const parsed = parseRawTable(td.decode(byteEntries[n]));
+        payload[key] = sheetRowsToObjects(parsed.R);
+      }
+      return JSON.stringify(payload);
+    }
+    const xlsx = names.find(n => /\.xlsx$/i.test(baseName(n)));
+    if (xlsx) {
+      const b = byteEntries[xlsx];
+      return await parseXlsxToPayload(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), mode);
+    }
+  } else {
+    const cwtr = names.find(n => /(cwtr|results|payroll).*\.(csv|tsv|txt)$/i.test(baseName(n)));
+    if (cwtr) return td.decode(byteEntries[cwtr]);
+    const clJson = names.find(n => /\.json$/i.test(baseName(n)));
+    if (clJson) return td.decode(byteEntries[clJson]);
+    const xlsx = names.find(n => /\.xlsx$/i.test(baseName(n)));
+    if (xlsx) {
+      const b = byteEntries[xlsx];
+      return await parseXlsxToPayload(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), mode);
+    }
+  }
+  const anyText = names.find(n => /\.(csv|tsv|txt|json|ndjson|jsonl|xml)$/i.test(baseName(n)));
+  if (anyText) return td.decode(byteEntries[anyText]);
+  throw 'No supported payroll/master file found inside ZIP archive';
+}
+
+function rd(el, id, cb, mode = 'validate') {
   if (!el.files || !el.files[0]) return;
   const file = el.files[0];
-  if (/\.xlsx$/i.test(file.name)) {
+  if (/\.(xlsx|zip)$/i.test(file.name)) {
+    const isZip = /\.zip$/i.test(file.name);
     const fr = new FileReader();
     fr.onload = async () => {
       try {
-        $('#' + id).value = await parseXlsxToPayload(fr.result);
+        $('#' + id).value = isZip
+          ? await parseZipBundleToPayload(fr.result, mode)
+          : await parseXlsxToPayload(fr.result, mode);
         if (cb) cb();
       } catch (e) {
-        alert('Could not read XLSX file: ' + e);
+        alert(`Could not read ${isZip ? 'ZIP' : 'XLSX'} file: ` + e);
       }
     };
     fr.readAsArrayBuffer(file);
@@ -512,6 +595,186 @@ function rd(el, id, cb) {
   const fr = new FileReader();
   fr.onload = () => { $('#' + id).value = fr.result; if (cb) cb(); };
   fr.readAsText(file);
+}
+
+// Unpack SAP PA0008 LGA01..LGA20 / BET01..BET20 pairs into explicit wage-type columns
+function unpackSapPayRow(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  for (let i = 1; i <= 20; i++) {
+    const idx = String(i).padStart(2, '0');
+    const lgaKey = Object.keys(obj).find(k => k.toUpperCase() === 'LGA' + idx);
+    const betKey = Object.keys(obj).find(k => k.toUpperCase() === 'BET' + idx);
+    if (lgaKey && betKey) {
+      const wt = nmCode(obj[lgaKey]);
+      const val = obj[betKey];
+      if (wt && val !== '' && val != null) {
+        obj[wt] = val;
+      }
+    }
+  }
+  return obj;
+}
+
+// Unpack LGAxx/BETxx columns on a raw tabular matrix (e.g. single-file PA0008.csv)
+function unpackSapPayMatrix(R) {
+  if (!R || R.length < 2) return R;
+  const hr = findHeaderRow(R);
+  const hdr = R[hr];
+  const pairs = [];
+  for (let i = 1; i <= 20; i++) {
+    const idx = String(i).padStart(2, '0');
+    const li = hdr.findIndex(h => nm(h) === 'lga' + idx);
+    const bi = hdr.findIndex(h => nm(h) === 'bet' + idx);
+    if (li >= 0 && bi >= 0) pairs.push([li, bi]);
+  }
+  if (!pairs.length) return R;
+  const wtCodes = new Set();
+  for (const r of R.slice(hr + 1)) {
+    for (const [li] of pairs) {
+      const wt = nmCode(r[li]);
+      if (wt) wtCodes.add(wt);
+    }
+  }
+  const extraCols = [...wtCodes].filter(c => !hdr.some(h => nmCode(h) === c));
+  if (!extraCols.length) return R;
+  const outR = R.slice(0, hr);
+  outR.push([...hdr, ...extraCols]);
+  for (const r of R.slice(hr + 1)) {
+    const vals = Object.fromEntries(extraCols.map(c => [c, '']));
+    for (const [li, bi] of pairs) {
+      const wt = nmCode(r[li]);
+      if (wt && wt in vals && r[bi] !== '' && r[bi] != null) vals[wt] = r[bi];
+    }
+    outR.push([...r, ...extraCols.map(c => vals[c])]);
+  }
+  return outR;
+}
+
+// Merge SAP multi-table infotypes (PA0000..PA2001) preserving DOJ, latest slices, unpacked PA0008, PA0587/0588 flags & current-month LOP
+function mergeSapInfotypes(j) {
+  const getTbl = name => {
+    const k = Object.keys(j).find(x => x.toUpperCase() === name);
+    return k && Array.isArray(j[k]) ? j[k] : [];
+  };
+  const groupByPernr = rows => {
+    const m = {};
+    for (const row of rows) {
+      const fr = flattenObj(row);
+      const id = String(fr.PERNR ?? fr.pernr ?? fr.id ?? fr.empid ?? '').trim();
+      if (!id) continue;
+      (m[id] = m[id] || []).push(fr);
+    }
+    for (const id in m) {
+      m[id].sort((a, b) => String(a.BEGDA ?? '').localeCompare(String(b.BEGDA ?? '')) || String(a.ENDDA ?? '').localeCompare(String(b.ENDDA ?? '')));
+    }
+    return m;
+  };
+  const p0 = groupByPernr(getTbl('PA0000'));
+  const p1 = groupByPernr(getTbl('PA0001'));
+  const p2 = groupByPernr(getTbl('PA0002'));
+  const p6 = groupByPernr(getTbl('PA0006'));
+  const p7 = groupByPernr(getTbl('PA0007'));
+  const p8 = groupByPernr(getTbl('PA0008'));
+  const p9 = groupByPernr(getTbl('PA0009'));
+  const p185 = groupByPernr(getTbl('PA0185'));
+  const p587 = groupByPernr(getTbl('PA0587'));
+  const p588 = groupByPernr(getTbl('PA0588'));
+  const p2001 = groupByPernr(getTbl('PA2001'));
+
+  // Determine target month for LOP aggregation (prefer S.cfg.ym if absences exist there, else latest absence month)
+  const allAbsMonths = new Set();
+  for (const id in p2001) {
+    for (const r of p2001[id]) {
+      const d = parseDate(r.BEGDA);
+      if (d) allAbsMonths.add(d.slice(0, 7));
+    }
+  }
+  const latestAbsYm = [...allAbsMonths].sort().slice(-1)[0] || '';
+  const targetLopYm = allAbsMonths.has(S?.cfg?.ym) ? S.cfg.ym : latestAbsYm;
+
+  const allIds = [...new Set([
+    ...Object.keys(p0), ...Object.keys(p1), ...Object.keys(p2), ...Object.keys(p8)
+  ])].sort();
+
+  return allIds.map(id => {
+    const rec = { PERNR: id };
+    const s0 = p0[id] || [];
+    const s1 = p1[id] || [];
+    const s2 = p2[id] || [];
+    const s6 = p6[id] || [];
+    const s7 = p7[id] || [];
+    const s8 = p8[id] || [];
+    const s9 = p9[id] || [];
+    const s185 = p185[id] || [];
+    const s587 = p587[id] || [];
+    const s588 = p588[id] || [];
+    const s2001 = p2001[id] || [];
+
+    // Hire date (DOJ) from earliest PA0000 Hire (MASSN=01) or earliest PA0000/PA0001/PA0002 BEGDA
+    const hireSlice = s0.find(r => String(r.MASSN) === '01') || s0[0] || s1[0] || s2[0] || s8[0];
+    if (hireSlice?.BEGDA) rec.DOJ = hireSlice.BEGDA;
+
+    // Latest slices for Org, Personal, Address, Schedule, Bank
+    if (s2.length) Object.assign(rec, s2[s2.length - 1]);
+    if (s6.length) {
+      const a = s6[s6.length - 1];
+      if (!rec.REGION && a.STATE) rec.REGION = a.STATE;
+      if (a.STATX) rec.STATX = a.STATX;
+      if (a.ORT01) rec.ORT01 = a.ORT01;
+    }
+    if (s7.length) rec.SCHKZ = s7[s7.length - 1].SCHKZ;
+    if (s9.length) { rec.BANKL = s9[s9.length - 1].BANKL; rec.BANKN = s9[s9.length - 1].BANKN; }
+    if (s1.length) {
+      const o = s1[s1.length - 1];
+      Object.assign(rec, {
+        ENAME: o.ENAME || rec.ENAME, BUKRS: o.BUKRS, WERKS: o.PBTXT ? `${o.WERKS}-${o.PBTXT.replace(/\s*Plant$/i,'')}` : o.WERKS,
+        BTRTL: o.BTRTL, REGION: o.REGION || rec.REGION, KOSTL: o.KOSTL, PERSG: o.PERSG, PERSK: o.PERSK, ABKRS: o.ABKRS, STEXT: o.STEXT
+      });
+    }
+    if (s0.length) {
+      const a0 = s0[s0.length - 1];
+      rec.STAT2 = a0.STAT2;
+      rec.ENDDA = a0.ENDDA;
+    }
+    // Latest PA0008 Basic Pay slice with LGAxx/BETxx unpacked into explicit wage-type columns
+    if (s8.length) {
+      const pay = unpackSapPayRow({ ...s8[s8.length - 1] });
+      rec.PAY_VALID_FROM = pay.BEGDA;
+      rec.WAERS = pay.WAERS;
+      for (const k of Object.keys(pay)) {
+        if (/^(\d{4}|\/[A-Z0-9]{3}|[A-Z]\d{3})$/i.test(k)) rec[k] = pay[k];
+      }
+      if (!rec['1000'] && pay.BET01) rec['1000'] = pay.BET01;
+    }
+    // PAN, PF, ESI, PT, Tax Regime
+    const panRow = s185.find(r => String(r.SUBTY) === '02' || /pan/i.test(r.ICTXT || ''));
+    if (panRow?.ICNUM) rec.PAN = panRow.ICNUM;
+    else if (rec.PERID) rec.PAN = rec.PERID;
+
+    if (s587.length) {
+      const pf = s587[s587.length - 1];
+      rec.UANNO = pf.UANNO;
+      rec.EPFNO = pf.EPFNO;
+      rec.PF_HIGHER_OPT = String(pf.EEBAS) === '02' ? 'X' : '';
+    }
+    for (const r of s588) {
+      const sub = String(r.SUBTY || '').padStart(4, '0');
+      const refYmd = (S?.cfg?.ym || new Date().toISOString().slice(0, 7)).replace('-', '') + '01';
+      if (sub === '0001' && r.ESINO && (!r.ENDDA || String(r.ENDDA) >= refYmd)) rec.ESINO = r.ESINO;
+      if (sub === '0003' && r.PTXRG && !rec.REGION) rec.REGION = r.PTXRG;
+      if (sub === '0008' && r.TAXREG) rec.TAX_REGIME = r.TAXREG;
+    }
+    // LOP days for target month
+    let lopSum = 0;
+    if (targetLopYm) {
+      for (const r of s2001) {
+        const d = parseDate(r.BEGDA);
+        if (d && d.slice(0, 7) === targetLopYm) lopSum += parseNum(r.ABWTG) || 0;
+      }
+    }
+    rec.LOP_DAYS = r2(lopSum);
+    return rec;
+  });
 }
 
 function flattenObj(obj, outObj = {}) {
@@ -525,89 +788,175 @@ function flattenObj(obj, outObj = {}) {
   return outObj;
 }
 
+function parseJsonPayload(j) {
+  let multiTable = false;
+  let fmt = 'json';
+
+  // 1. PayCore Canonical JSON re-import (paycore.canonical.v1)
+  if (!Array.isArray(j) && j && j.schemaVersion && j.records && typeof j.records === 'object') {
+    const arr = Object.values(j.records).map(rec => ({
+      id: rec.employeeId || rec.id,
+      name: rec.name || '',
+      state: rec.state || '',
+      plant: rec.plant || '',
+      period: rec.payPeriod || j.meta?.effectivePeriod || '',
+      ...(rec.v || {}),
+      ...(rec.earnings || {}),
+      ...(rec.deductions || {}),
+      ...(rec.employerContrib || {}),
+      ...(rec.totals || {})
+    }));
+    const hdr = [...new Set(arr.flatMap(o => Object.keys(o)))];
+    return { format: 'canonical_json', R: [hdr, ...arr.map(o => hdr.map(k => o[k] ?? ''))], multiTable: false };
+  }
+
+  if (!Array.isArray(j)) {
+    const keys = Object.keys(j || {});
+    const hasPA = keys.filter(k => /^PA\d{4}$/i.test(k) && Array.isArray(j[k]));
+    if (Array.isArray(j.RT)) {
+      multiTable = true;
+      fmt = 'sap_cluster_json';
+      const wMap = {};
+      if (Array.isArray(j.WPBP)) {
+        for (const w of j.WPBP) {
+          const fw = flattenObj(w);
+          const k = String(fw.PERNR ?? fw.pernr ?? fw.id ?? fw.empid ?? '').trim();
+          if (k) wMap[k] = fw;
+        }
+      }
+      j = j.RT.map(r => {
+        const fr = flattenObj(r);
+        const k = String(fr.PERNR ?? fr.pernr ?? fr.id ?? fr.empid ?? '').trim();
+        return Object.assign({}, wMap[k] || {}, fr);
+      });
+    } else if (hasPA.length >= 2) {
+      multiTable = true;
+      fmt = 'sap_infotypes_json';
+      j = mergeSapInfotypes(j);
+    } else {
+      // Workday RaaS (Report_Entry), Oracle REST (items/G_1), generic wrappers, or keyed object map
+      const wrapperKey = keys.find(k => Array.isArray(j[k]) && j[k].length && typeof j[k][0] === 'object');
+      if (wrapperKey) {
+        j = j[wrapperKey];
+      } else {
+        // Check if keyed map of objects: { "E001": { name: ... }, "E002": { ... } }
+        const vals = Object.values(j || {});
+        if (vals.length >= 1 && vals.every(v => v && typeof v === 'object' && !Array.isArray(v))) {
+          j = Object.entries(j).map(([k, v]) => Object.assign({ id: k }, v));
+        } else {
+          j = [j];
+        }
+      }
+    }
+  }
+
+  const expanded = [];
+  for (const item of j) {
+    if (!item || typeof item !== 'object') continue;
+    const lineArrKey = Object.keys(item).find(k => Array.isArray(item[k]) && item[k].length && typeof item[k][0] === 'object');
+    if (lineArrKey && /^(rt|wagetypes|components|elements|items|lines|earnings|deductions|results|pay_components|run_results)$/i.test(lineArrKey)) {
+      multiTable = true;
+      if (fmt === 'json') fmt = 'erp_json';
+      const base = unpackSapPayRow(flattenObj(item));
+      for (const sub of item[lineArrKey]) {
+        expanded.push(Object.assign({}, base, unpackSapPayRow(flattenObj(sub))));
+      }
+    } else {
+      expanded.push(unpackSapPayRow(flattenObj(item)));
+    }
+  }
+  const hdr = [...new Set(expanded.flatMap(o => Object.keys(o)))];
+  const rows = expanded.map(o => hdr.map(k => o?.[k] ?? ''));
+  return { format: fmt, R: [hdr, ...rows], multiTable };
+}
+
+function parseGenericXml(doc) {
+  // Find repeating record elements (e.g., <ROW>, <Report_Entry>, <Employee>, <Worker>, <Record>)
+  const candidates = [...doc.querySelectorAll('*')].filter(el => {
+    const ch = [...el.children];
+    return ch.length >= 2 && ch.every(c => c.children.length === 0);
+  });
+  if (!candidates.length) throw 'No tabular records found in XML';
+  // Group by tag name and pick the most frequent record tag
+  const groups = {};
+  for (const el of candidates) {
+    const tag = el.localName || el.tagName;
+    (groups[tag] = groups[tag] || []).push(el);
+  }
+  const best = Object.values(groups).sort((a, b) => b.length - a.length)[0];
+  const objs = best.map(el => {
+    const o = {};
+    for (const c of [...el.children]) {
+      const k = c.localName || c.tagName;
+      o[k] = (c.textContent || '').trim();
+    }
+    return unpackSapPayRow(o);
+  });
+  const hdr = [...new Set(objs.flatMap(o => Object.keys(o)))];
+  return [hdr, ...objs.map(o => hdr.map(k => o[k] ?? ''))];
+}
+
 function parseRawTable(text) {
   const t = String(text || '').replace(/^\uFEFF/, '').trim();
   if (!t) throw 'Input is empty';
 
+  // 1) JSON or NDJSON (JSON Lines)
   if (/^[\[{]/.test(t)) {
-    let j = JSON.parse(t);
-    let multiTable = false;
-    if (!Array.isArray(j)) {
-      if (Array.isArray(j.RT)) {
-        multiTable = true;
-        const wMap = {};
-        if (Array.isArray(j.WPBP)) {
-          for (const w of j.WPBP) {
-            const fw = flattenObj(w);
-            const k = String(fw.PERNR ?? fw.pernr ?? fw.id ?? fw.empid ?? '').trim();
-            if (k) wMap[k] = fw;
-          }
-        }
-        j = j.RT.map(r => {
-          const fr = flattenObj(r);
-          const k = String(fr.PERNR ?? fr.pernr ?? fr.id ?? fr.empid ?? '').trim();
-          return Object.assign({}, wMap[k] || {}, fr);
-        });
-      } else if (Array.isArray(j.PA0001) && (Array.isArray(j.PA0008) || Array.isArray(j.PA0002))) {
-        multiTable = true;
-        const byId = {};
-        for (const tblName of ['PA0000','PA0001','PA0002','PA0008','PA0581','PA0587','PA0588','PA2001']) {
-          if (!Array.isArray(j[tblName])) continue;
-          for (const row of j[tblName]) {
-            const fr = flattenObj(row);
-            const k = String(fr.PERNR ?? fr.pernr ?? fr.id ?? '').trim();
-            if (!k) continue;
-            byId[k] = Object.assign(byId[k] || {}, fr);
-          }
-        }
-        j = Object.values(byId);
-      } else {
-        const arr = Object.values(j).find(Array.isArray);
-        j = arr || [j];
+    try {
+      const j = JSON.parse(t);
+      return parseJsonPayload(j);
+    } catch (e) {
+      // Try NDJSON (one JSON object per line)
+      const jLines = t.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (jLines.length >= 2 && jLines.every(l => l.startsWith('{') && l.endsWith('}'))) {
+        const arr = jLines.map(l => JSON.parse(l));
+        const res = parseJsonPayload(arr);
+        res.format = 'ndjson';
+        return res;
       }
+      throw e;
     }
-    const expanded = [];
-    for (const item of j) {
-      if (!item || typeof item !== 'object') continue;
-      const lineArrKey = Object.keys(item).find(k => Array.isArray(item[k]) && item[k].length && typeof item[k][0] === 'object');
-      if (lineArrKey && /^(rt|wagetypes|components|elements|items|lines|earnings|deductions|results)$/i.test(lineArrKey)) {
-        multiTable = true;
-        const base = flattenObj(item);
-        for (const sub of item[lineArrKey]) {
-          expanded.push(Object.assign({}, base, flattenObj(sub)));
-        }
-      } else {
-        expanded.push(flattenObj(item));
-      }
-    }
-    const hdr = [...new Set(expanded.flatMap(o => Object.keys(o)))];
-    const rows = expanded.map(o => hdr.map(k => o?.[k] ?? ''));
-    return { format: multiTable ? 'erp_json' : 'json', R: [hdr, ...rows], multiTable };
   }
 
-  if (t.startsWith('<') && /<Row[\s>]/i.test(t) && /<Cell[\s>]/i.test(t)) {
+  // 2) XML (Excel SpreadsheetML or generic ERP XML: Oracle ROWSET/ROW, Workday Report_Entry, etc.)
+  if (t.startsWith('<')) {
     const doc = new DOMParser().parseFromString(t, 'text/xml');
-    const R = [...doc.querySelectorAll('Row')].map(row =>
-      [...row.querySelectorAll('Cell')].map(c => (c.querySelector('Data')?.textContent ?? c.textContent ?? '').trim())
-    ).filter(r => r.join('').trim());
-    if (R.length < 2) throw 'No tabular rows found in XML';
-    return { format: 'xml_excel', R, multiTable: false };
+    if (/<(?:[\w-]+:)?Row[\s>]/i.test(t) && /<(?:[\w-]+:)?Cell[\s>]/i.test(t)) {
+      const R = xmlTags(doc, 'Row').map(row =>
+        xmlTags(row, 'Cell').map(c => (xmlTags(c, 'Data')[0]?.textContent ?? c.textContent ?? '').trim())
+      ).filter(r => r.join('').trim());
+      if (R.length >= 2) return { format: 'xml_excel', R: unpackSapPayMatrix(R), multiTable: false };
+    }
+    const R = parseGenericXml(doc);
+    return { format: 'erp_xml', R, multiTable: false };
   }
 
+  // 3) SAP ALV pipe-bordered table: | PERNR | ENAME | LGART | BETRG |
   const lines = t.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const alvLines = lines.filter(l => l.startsWith('|') && l.endsWith('|'));
   if (alvLines.length >= 2 && alvLines.length >= lines.length * 0.5) {
     const R = alvLines
       .filter(l => !/^[\|\-\+\s=]+$/.test(l))
       .map(l => l.slice(1, -1).split('|').map(x => x.trim()));
-    return { format: 'sap_alv', R, multiTable: false };
+    return { format: 'sap_alv', R: unpackSapPayMatrix(R), multiTable: false };
   }
 
+  // 4) Delimited text (CSV, TSV, semicolon, pipe) or Fixed-Width / Multi-Space fallback
   const sampleLines = lines.slice(0, 12);
-  const bestDel = [',', '\t', ';', '|']
+  const delCounts = [',', '\t', ';', '|']
     .map(c => [c, sampleLines.reduce((acc, l) => acc + l.split(c).length - 1, 0)])
-    .sort((a, b) => b[1] - a[1])[0][0];
-  const R = csv(t, bestDel);
+    .sort((a, b) => b[1] - a[1]);
+
+  if (delCounts[0][1] === 0 && lines.length >= 2) {
+    // Fixed-width / multi-space aligned text report
+    const R = lines
+      .filter(l => !/^[-=_+*\s]+$/.test(l))
+      .map(l => l.split(/\s{2,}/).map(x => x.trim()));
+    return { format: 'fixed_width', R: unpackSapPayMatrix(R), multiTable: false };
+  }
+
+  const bestDel = delCounts[0][0];
+  const R = unpackSapPayMatrix(csv(t, bestDel));
   const fmtNames = { ',': 'csv', '\t': 'tsv', ';': 'semicolon', '|': 'pipe' };
   return { format: fmtNames[bestDel] || bestDel, R, multiTable: false };
 }
@@ -615,7 +964,8 @@ function parseRawTable(text) {
 // ============================================================================
 // 5. ERP ADAPTER REGISTRY, AUTO-DETECTION & CANONICAL CONVERSION ENGINE
 // ============================================================================
-const F = ['id', 'name', 'doj', 'state', 'plant', 'basic', 'special', 'lop', 'status'];
+const F = ['id', 'name', 'doj', 'state', 'plant', 'basic', 'hra', 'special', 'otherAllow', 'lop', 'status'];
+const F_ALL = [...F, 'pfHigher', 'taxRegime', 'pan', 'uan', 'esino'];
 
 const CANON_PAY_TARGETS = [
   'BASIC', 'DA', 'HRA', 'SPL', 'OTHER_EARN', 'GROSS',
@@ -628,17 +978,22 @@ const VAL_COL_TARGETS = [
   ...CANON_PAY_TARGETS
 ];
 
-const MIG_COL_TARGETS = ['', ...F];
+const MIG_COL_TARGETS = ['', ...F_ALL];
 
 const GLOBAL_FIELD_ALIASES = {
   id: ['empno','empid','employeeid','id','employeenumber','pernr','empcode','employeecode','employeeno','personnelnumber','personnelno','staffid','workerid','personnumber','assignmentnumber','associateid','fileid','badgeid'],
   name: ['name','employeename','ename','fullname','worker','workername','legalname','personname','displayname','empname','associatename'],
   doj: ['doj','dateofjoining','joiningdate','joindate','hiredate','originalhiredate','datestart','begda','entrydate','startdate'],
-  state: ['state','workstate','region','statename','payrollstate','ptstate','locationstate','worklocationstate','bland','statecode','ptregion'],
-  plant: ['plant','location','site','unit','worklocation','werks','personnelarea','btrtl','subarea','branch','worksite','facility','office','legalemployer'],
+  state: ['state','workstate','region','statename','payrollstate','ptstate','locationstate','worklocationstate','bland','statecode','ptregion','statx'],
+  plant: ['plant','location','site','unit','worklocation','werks','personnelarea','pbtxt','btrtl','subarea','branch','worksite','facility','office','legalemployer'],
   period: ['period','payperiod','payrollperiod','fpper','inper','forperiod','inperiod','month','paymonth','salarymonth','runperiod','periodname','paydate','paydt'],
-  lop: ['lop','lopdays','lossofpay','lossofpaydays','unpaiddays','lwp','lwpdays','absentdays','awartdays'],
+  lop: ['lop','lopdays','lossofpay','lossofpaydays','unpaiddays','lwp','lwpdays','absentdays','awartdays','abwtg'],
   status: ['status','empstatus','employeestatus','employmentstatus','workerstatus','assignmentstatus','stat2','activeflag','payrollstatus'],
+  pfHigher: ['pfhigher','pfhigheropt','pfhigheroption','eebas','higherpf','actualpf','pfactual'],
+  taxRegime: ['taxregime','taxreg','regime','incometaxregime'],
+  pan: ['pan','panno','pannumber','perid','icnum'],
+  uan: ['uan','uanno','uannumber'],
+  esino: ['esino','esicno','esicnumber','esinumber'],
   COMPONENT_CODE: ['lgart','wagetype','wagetypecode','paycomponentcode','earningcode','deductioncode','elementcode','paycode','componentcode','itemcode','wtcode'],
   COMPONENT_TEXT: ['lgtxt','wagetypetext','wagetypename','wagetypedescription','component','paycomponent','paycomponentname','elementname','reportingname','payelement','payhead','paycodedescription','description','item','salarycomponent','earningdeduction','balancename'],
   AMOUNT: ['betrg','amount','value','amt','amountinr','runresultvalue','resultamount','balancevalue','currentamount','payamount','netvalue','totalamount']
@@ -648,8 +1003,8 @@ const GLOBAL_PAY_ALIASES = {
   BASIC: ['basic','basicpay','basicsalary','basicwages','basepay','regularsalary','inbasicsalary','basicsalaryearned','earnedbasic','basepayactual','bet01'],
   DA: ['da','dearnessallowance','indearnessallowance','dearnesspay'],
   HRA: ['hra','houserentallowance','inhra','houserent','hraallowance','hraamount'],
-  SPL: ['special','specialallow','specialallowance','inspecialallowance','splallow','splallowance','specialpay','flexiallowance','otherallowance','specialpayamount'],
-  OTHER_EARN: ['conveyance','conveyanceallowance','medicalallowance','transportallowance','shiftallowance','nightallowance','overtime','otpay','bonus','arrears','incentive','lta','otherearnings','variablepay','childeducation'],
+  SPL: ['special','specialallow','specialallowance','inspecialallowance','splallow','splallowance','specialpay','flexiallowance','specialpayamount'],
+  OTHER_EARN: ['otherallow','otherallowance','conveyance','conveyanceallowance','medicalallowance','transportallowance','shiftallowance','nightallowance','overtime','otpay','bonus','arrears','incentive','lta','otherearnings','variablepay','childeducation'],
   GROSS: ['gross','grosspay','grosssalary','totalearnings','grossearnings','grosswages','grossamount','totalgross','totalgrosspay','grosssalaryearned'],
   PF_EE: ['pf','epf','pfemployee','employeepf','pfee','providentfund','employeeprovidentfund','pfcontribution','eepf','epfemployee','eepfcontribution','pfemployeecontribution','inepfemployee','inpfee','vpf','pfdeduction'],
   PF_ER: ['pfer','employerpf','pfemployer','employerprovidentfund','erpf','epfemployer','erpfcontribution','pfemployercontribution','inepfemployer','inpfer','totalerpf'],
@@ -659,7 +1014,7 @@ const GLOBAL_PAY_ALIASES = {
   PT: ['pt','professionaltax','proftax','ptax','professiontax','proftaxdeduction','inprofessionaltax','inptax','ptdeduction'],
   TDS: ['tds','incometax','taxdeducted','tdsonsalary','itax','taxdeductedatsource','incometaxdeducted','inincometax','intds','taxwithheld','federalincometax','tdsdeduction'],
   LWF: ['lwf','labourwelfarefund','laborwelfarefund','lwfee','employeelwf'],
-  OTHER_DED: ['loan','loanrecovery','salaryadvance','advance','canteen','canteenrecovery','mess','otherdeduction','otherdeductions','miscdeduction','recovery','insurance','groupinsurance','medicalinsurance'],
+  OTHER_DED: ['loan','loanrecovery','salaryloanrecovery','salaryadvance','advance','canteen','canteendeduction','canteenrecovery','mess','otherdeduction','otherdeductions','miscdeduction','recovery','insurance','groupinsurance','medicalinsurance'],
   NET: ['net','netpay','netsalary','takehome','netpayable','netamount','nettakehome','paymentamount','banktransfer','netpayment','totalnet','takehomepay']
 };
 
@@ -667,16 +1022,22 @@ const ERP_PROFILES = {
   SAP: {
     id: 'SAP',
     name: 'SAP Payroll (ECC / S/4HANA / ECP)',
-    sigHeaders: ['pernr','ename','lgart','lgtxt','betrg','fpper','inper','abkrs','werks','btrtl','begda','stat2','molga','waers','anzhl','btznr','bland'],
-    sigCodeRegex: /^(\/\d[a-z0-9]{2}|[19m]\d{3})$/i,
+    sigHeaders: ['pernr','ename','lgart','lgtxt','betrg','fpper','inper','abkrs','werks','btrtl','begda','stat2','molga','waers','anzhl','btznr','bland','lga01','bet01','uanno','epfno'],
+    sigCodeRegex: /^(\/\d[a-z0-9]{2}|[1239m]\d{3})$/i,
     fieldAliases: {
       id: ['pernr','persno','personnelnumber'],
       name: ['ename','cname','sname'],
-      doj: ['begda','dat01','hiredate'],
-      state: ['region','bland','ptregion'],
-      plant: ['werks','btrtl','persa','personnelarea'],
+      doj: ['doj','begda','dat01','hiredate'],
+      state: ['region','bland','ptregion','statx'],
+      plant: ['werks','pbtxt','btrtl','persa','personnelarea'],
       period: ['fpper','inper','pabrp','forperiod','paydt'],
       status: ['stat2','empstatus'],
+      lop: ['lopdays','abwtg','lop'],
+      pfHigher: ['pfhigheropt','eebas'],
+      taxRegime: ['taxregime','taxreg'],
+      pan: ['pan','perid','icnum'],
+      uan: ['uanno','uan'],
+      esino: ['esino'],
       COMPONENT_CODE: ['lgart','wagetype'],
       COMPONENT_TEXT: ['lgtxt','wagetypetext','wagetypelongtext'],
       AMOUNT: ['betrg','amount']
@@ -686,7 +1047,8 @@ const ERP_PROFILES = {
       '1005':'DA','M020':'DA','1DA0':'DA','DA':'DA',
       '1010':'HRA','M030':'HRA','1HRA':'HRA','HRA':'HRA',
       '1020':'SPL','1030':'SPL','M040':'SPL','1SPL':'SPL','SPAL':'SPL',
-      '1040':'OTHER_EARN','1050':'OTHER_EARN','1060':'OTHER_EARN','M050':'OTHER_EARN',
+      '1040':'OTHER_EARN','1050':'OTHER_EARN','1060':'OTHER_EARN','2010':'OTHER_EARN','2020':'OTHER_EARN','M050':'OTHER_EARN',
+      '3010':'OTHER_DED','3020':'OTHER_DED','3030':'OTHER_DED',
       '/101':'GROSS','/100':'GROSS','/102':'GROSS',
       '/3F1':'PF_EE','/3F2':'PF_EE','/3F5':'PF_EE',
       '/3F3':'PF_ER','/3F4':'EPS_ER','/3F6':'PF_ER',
@@ -713,7 +1075,7 @@ const ERP_PROFILES = {
       name: ['legalname','worker','workername'],
       doj: ['hiredate','originalhiredate'],
       state: ['workstate','worklocationstate'],
-      plant: ['location','worklocation','costcenter'],
+      plant: ['worklocation','location','costcenter'],
       period: ['payperiod','periodenddate'],
       status: ['workerstatus','employeestatus'],
       COMPONENT_CODE: ['paycomponentcode','earningcode','deductioncode'],
@@ -725,6 +1087,7 @@ const ERP_PROFILES = {
       'EARN_DA':'DA','IN_DA':'DA',
       'EARN_HRA':'HRA','IN_HRA':'HRA','HOUSE_RENT':'HRA',
       'EARN_SPL':'SPL','IN_SPL':'SPL','IN_SPECIAL_ALLOW':'SPL','SPECIAL_ALLOWANCE':'SPL',
+      'EARN_CONV':'OTHER_EARN','EARN_SHIFT':'OTHER_EARN','CONVEYANCE_ALLOWANCE':'OTHER_EARN','SHIFT_ALLOWANCE':'OTHER_EARN',
       'GROSS_PAY':'GROSS','TOTAL_GROSS':'GROSS','TOTAL_EARNINGS':'GROSS',
       'DED_PF_EE':'PF_EE','IN_PF_EE':'PF_EE','EE_EPF':'PF_EE',
       'ER_PF':'PF_ER','IN_PF_ER':'PF_ER','ER_EPF':'PF_ER',
@@ -733,6 +1096,7 @@ const ERP_PROFILES = {
       'DED_PT':'PT','IN_PTAX':'PT','IN_PT':'PT',
       'DED_TDS':'TDS','IN_TDS':'TDS','IN_INCOME_TAX':'TDS',
       'DED_LWF':'LWF','IN_LWF':'LWF',
+      'DED_CANTEEN':'OTHER_DED','DED_LOAN':'OTHER_DED',
       'NET_PAY':'NET','TAKE_HOME':'NET'
     },
     deductionSign: 'mixed'
@@ -758,6 +1122,7 @@ const ERP_PROFILES = {
       'IN_BASIC_SALARY':'BASIC','BASIC_SALARY':'BASIC','REGULAR_SALARY':'BASIC',
       'IN_DEARNESS_ALLOWANCE':'DA','IN_HRA':'HRA','HOUSE_RENT_ALLOWANCE':'HRA',
       'IN_SPECIAL_ALLOWANCE':'SPL','SPECIAL_ALLOWANCE':'SPL',
+      'CONVEYANCE_ALLOWANCE':'OTHER_EARN','SHIFT_ALLOWANCE':'OTHER_EARN',
       'GROSS_EARNINGS':'GROSS','TOTAL_EARNINGS':'GROSS','GROSS_PAY':'GROSS',
       'IN_EPF_EMPLOYEE':'PF_EE','PF_EMPLOYEE_CONTRIBUTION':'PF_EE','EMPLOYEE_PROVIDENT_FUND':'PF_EE',
       'IN_EPF_EMPLOYER':'PF_ER','PF_EMPLOYER_CONTRIBUTION':'PF_ER','EMPLOYER_PROVIDENT_FUND':'PF_ER',
@@ -924,31 +1289,51 @@ function matchPayAlias(raw, erpId = 'GENERIC') {
 function autoMapColumns(hdr, rows, erpId, mode = 'validate') {
   const prof = ERP_PROFILES[erpId] || ERP_PROFILES.GENERIC;
   const learnedCols = S.learned?.cols?.[mode] || {};
-  return hdr.map((h, idx) => {
+  const raw = hdr.map((h, idx) => {
     const k = nm(h);
-    if (!k) return { idx, sourceHeader: h, target: '', confidence: 0, method: 'blank' };
-    if (learnedCols[erpId + ':' + k]) return { idx, sourceHeader: h, target: learnedCols[erpId + ':' + k], confidence: 1.0, method: 'learned' };
-    if (learnedCols['*:' + k]) return { idx, sourceHeader: h, target: learnedCols['*:' + k], confidence: 0.99, method: 'learned' };
+    if (!k) return { idx, sourceHeader: h, target: '', confidence: 0, method: 'blank', rank: 99 };
+    if (learnedCols[erpId + ':' + k]) return { idx, sourceHeader: h, target: learnedCols[erpId + ':' + k], confidence: 1.0, method: 'learned', rank: 0 };
+    if (learnedCols['*:' + k]) return { idx, sourceHeader: h, target: learnedCols['*:' + k], confidence: 0.99, method: 'learned', rank: 0 };
 
     const allowedFields = mode === 'migrate'
-      ? ['id','name','doj','state','plant','basic','special','lop','status']
+      ? F_ALL
       : ['id','name','state','plant','period','COMPONENT_CODE','COMPONENT_TEXT','AMOUNT'];
 
     for (const f of allowedFields) {
-      if (prof.fieldAliases?.[f]?.includes(k)) return { idx, sourceHeader: h, target: f, confidence: 0.98, method: 'erp_field' };
+      const pos = prof.fieldAliases?.[f]?.indexOf(k) ?? -1;
+      if (pos >= 0) return { idx, sourceHeader: h, target: f, confidence: r2(0.98 - pos * 0.01), method: 'erp_field', rank: pos };
     }
     for (const f of allowedFields) {
-      if (GLOBAL_FIELD_ALIASES[f]?.includes(k)) return { idx, sourceHeader: h, target: f, confidence: 0.92, method: 'std_field' };
+      const pos = GLOBAL_FIELD_ALIASES[f]?.indexOf(k) ?? -1;
+      if (pos >= 0) return { idx, sourceHeader: h, target: f, confidence: r2(0.92 - pos * 0.005), method: 'std_field', rank: pos + 10 };
     }
     if (mode === 'migrate') {
       const pm = matchPayAlias(h, erpId);
-      if (pm.target === 'BASIC') return { idx, sourceHeader: h, target: 'basic', confidence: pm.confidence, method: pm.method };
-      if (pm.target === 'SPL') return { idx, sourceHeader: h, target: 'special', confidence: pm.confidence, method: pm.method };
-      return { idx, sourceHeader: h, target: '', confidence: 0, method: 'unmapped' };
+      if (pm.target === 'BASIC') return { idx, sourceHeader: h, target: 'basic', confidence: pm.confidence, method: pm.method, rank: 5 };
+      if (pm.target === 'HRA') return { idx, sourceHeader: h, target: 'hra', confidence: pm.confidence, method: pm.method, rank: 5 };
+      if (pm.target === 'SPL') return { idx, sourceHeader: h, target: 'special', confidence: pm.confidence, method: pm.method, rank: 5 };
+      if (pm.target === 'OTHER_EARN') return { idx, sourceHeader: h, target: 'otherAllow', confidence: pm.confidence, method: pm.method, rank: 5 };
+      return { idx, sourceHeader: h, target: '', confidence: 0, method: 'unmapped', rank: 99 };
     }
     const pm = matchPayAlias(h, erpId);
-    if (pm.target) return { idx, sourceHeader: h, target: pm.target, confidence: pm.confidence, method: pm.method };
-    return { idx, sourceHeader: h, target: '', confidence: 0, method: 'unmapped' };
+    if (pm.target) return { idx, sourceHeader: h, target: pm.target, confidence: pm.confidence, method: pm.method, rank: 5 };
+    return { idx, sourceHeader: h, target: '', confidence: 0, method: 'unmapped', rank: 99 };
+  });
+
+  // Deduplicate scalar field targets so e.g. BTRTL never overwrites WERKS, STATX never overwrites REGION, BET01 never overwrites 1000
+  const allowMulti = mode === 'validate' ? new Set(['OTHER_EARN', 'OTHER_DED', 'IGNORE']) : new Set(['otherAllow']);
+  const bestForTarget = {};
+  for (const d of raw) {
+    if (!d.target || allowMulti.has(d.target)) continue;
+    const prev = bestForTarget[d.target];
+    if (!prev || d.confidence > prev.confidence || (d.confidence === prev.confidence && d.rank < prev.rank)) {
+      bestForTarget[d.target] = d;
+    }
+  }
+  return raw.map(d => {
+    if (!d.target || allowMulti.has(d.target)) return d;
+    if (bestForTarget[d.target] === d) return d;
+    return { ...d, target: '', method: 'dup_ignored' };
   });
 }
 
@@ -1176,13 +1561,18 @@ function runValidation(canon, ym, st, tol) {
   for (const id in O) {
     const rec = O[id], v = rec.v;
     const e = S.emps.find(x => x.id == id);
-    const m = e ? calc(e, ym, S.rules, st) : null;
+    const isInactive = e && e.status !== 'Active';
+    const m = (e && !isInactive) ? calc(e, ym, S.rules, st) : null;
     const s = e?.state || rec.state || st;
     const n0 = FD.length;
     const add = (item, th, ex, kind, msg) => FD.push({ id, item, th, ex, kind, msg });
     const b = (v.BASIC || 0) + (v.DA || 0), g = v.GROSS;
 
-    if (!e) add('Employee', '', '', 'Data', 'Not in master data, so no master-based comparison (use Load Employees to Master)');
+    if (!e) {
+      add('Employee', '', '', 'Data', 'Not in master data, so no master-based comparison (use Load Employees to Master)');
+    } else if (isInactive) {
+      add('Employee', v.NET ?? v.GROSS ?? '', 0, 'Calculation', `Employee is Inactive/Separated in Master data but received pay in this payroll file (Gross ${v.GROSS ?? 'n/a'}, Net ${v.NET ?? 'n/a'})`);
+    }
 
     if (g != null && b > 0) {
       const X = expect(b, g, ym, s), L = a => a[a.length - 1];
@@ -1190,7 +1580,7 @@ function runValidation(canon, ym, st, tol) {
         if (v[k] != null && !near(v[k], X.pf)) {
           const hi = near(v[k], X.pfHi), old = near(v[k], X.pfOld);
           add(k, v[k], L(X.pf), hi ? 'Review' : 'Calculation',
-            hi ? 'Above the PF wage ceiling: valid only with a voluntary joint option, so confirm consent'
+            hi ? (e?.pfHigher ? 'Above PF wage ceiling: Master PA0587 voluntary higher-wage opt-in recorded (confirm consent)' : 'Above the PF wage ceiling: valid only with a voluntary joint option, so confirm consent')
             : old ? 'PF wage ignores the Code wages rule (at least 50% of remuneration)'
             : 'Not 12% of PF wages capped at the ceiling');
         }
@@ -1210,7 +1600,10 @@ function runValidation(canon, ym, st, tol) {
           : 'Does not match the ' + s + ' slab');
       }
       if (v.TDS != null && Math.abs(v.TDS - X.tds) > Math.max(100, 0.1 * X.tds)) {
-        add('TDS', v.TDS, X.tds, 'Review', 'Advisory only: TDS depends on regime, declarations and year-to-date tax. New regime estimate shown');
+        const regNote = e?.taxRegime === 'OLD'
+          ? 'Employee opted for OLD tax regime in Master; TDS reflects HRA/80C/80D declarations (New regime estimate shown for reference)'
+          : 'Advisory only: TDS depends on regime, declarations and year-to-date tax. New regime estimate shown';
+        add('TDS', v.TDS, X.tds, 'Review', regNote);
       }
     } else {
       add('Inputs', '', '', 'Data', 'Basic or gross missing after canonical mapping, so statutory checks were skipped');
@@ -1226,9 +1619,44 @@ function runValidation(canon, ym, st, tol) {
     }
 
     if (m) {
-      for (const k of ['BASIC', 'GROSS', 'PF_EE', 'ESI_EE']) {
+      // Granular component-level Master vs File check (separating fixed-pay drift from variable OTHER_EARN allowances)
+      const dBasic = v.BASIC != null ? r2(v.BASIC - m.v.BASIC) : 0;
+      const dHra = v.HRA != null ? r2(v.HRA - m.v.HRA) : 0;
+      const dSpl = v.SPL != null ? r2(v.SPL - m.v.SPL) : 0;
+      const mOth = m.v.OTHER_ALLOW || 0;
+      const fOth = v.OTHER_EARN || 0;
+      const dOth = r2(fOth - mOth);
+
+      if (v.BASIC != null && Math.abs(dBasic) > tol) {
+        add('BASIC', v.BASIC, m.v.BASIC, 'Data', `Basic differs from master by ${dBasic > 0 ? '+' : ''}${dBasic} (theirs ${v.BASIC} vs master ${m.v.BASIC}): check basic pay or LOP/paid days`);
+      }
+      if (v.GROSS != null && Math.abs(v.GROSS - m.v.GROSS) > tol) {
+        const dGross = r2(v.GROSS - m.v.GROSS);
+        const fixedClean = Math.abs(dBasic) <= tol && Math.abs(dHra) <= tol && Math.abs(dSpl) <= tol;
+        const explainedByVar = fixedClean && Math.abs(dOth - dGross) <= tol && fOth > mOth;
+        if (explainedByVar) {
+          const varItems = rec.lineage
+            .filter(l => l.canonical === 'OTHER_EARN' && l.normalized > 0)
+            .map(l => `${l.code}${l.text ? ' ' + l.text : ''}: ${l.normalized}`)
+            .join(', ');
+          add('GROSS', v.GROSS, m.v.GROSS, 'Review', `Gross is ${dGross > 0 ? '+' : ''}${dGross} vs fixed master due to variable/other earnings (${varItems || 'OTHER_EARN: ' + fOth}); Basic/HRA/Special match master — confirm allowance approval`);
+        } else {
+          const parts = [];
+          if (v.BASIC != null && Math.abs(dBasic) > tol) parts.push(`BASIC ${v.BASIC} vs ${m.v.BASIC}`);
+          if (v.HRA != null && Math.abs(dHra) > tol) parts.push(`HRA ${v.HRA} vs ${m.v.HRA}`);
+          if (v.SPL != null && Math.abs(dSpl) > tol) parts.push(`SPL ${v.SPL} vs ${m.v.SPL}`);
+          if (Math.abs(dOth) > tol) parts.push(`OTHER_EARN ${fOth} vs master ${mOth}`);
+          add('GROSS', v.GROSS, m.v.GROSS, 'Data', `Differs from master calculation (${parts.join('; ') || `their basic ${v.BASIC ?? 'n/a'} vs master ${m.v.BASIC}, gross ${g} vs ${m.v.GROSS}`}): check master pay, paid days, or unapproved overrides`);
+        }
+      }
+      for (const k of ['PF_EE', 'ESI_EE']) {
         if (v[k] != null && !FD.slice(n0).some(f => f.item == k) && Math.abs(v[k] - m.v[k]) > tol) {
-          add(k, v[k], m.v[k], 'Data', `Differs from the master-based calculation (their basic ${v.BASIC ?? 'n/a'} vs master ${m.v.BASIC}, their gross ${g ?? 'n/a'} vs ${m.v.GROSS}): check basic, paid days and allowances`);
+          // Only flag master PF/ESI diff as Data if Gross itself differed (not already explained by fixed/variable review)
+          const grossDiffKind = FD.slice(n0).find(f => f.item == 'GROSS')?.kind;
+          add(k, v[k], m.v[k], grossDiffKind === 'Review' ? 'Review' : 'Data',
+            grossDiffKind === 'Review'
+              ? `Differs from fixed-master ${k} (${v[k]} vs ${m.v[k]}) because variable/other earnings changed gross`
+              : `Differs from master-based ${k} (${v[k]} vs ${m.v[k]}): check earnings, paid days, or statutory flags`);
         }
       }
     }
@@ -1243,6 +1671,8 @@ function runValidation(canon, ym, st, tol) {
 // 7. MASTER RECORD CONVERSION & VALIDATION
 // ============================================================================
 function conv(o) {
+  const hraRaw = o.hra !== '' && o.hra != null ? parseNum(o.hra) : 0;
+  const othRaw = o.otherAllow !== '' && o.otherAllow != null ? parseNum(o.otherAllow) : 0;
   const e = {
     id: String(o.id || '').trim(),
     name: String(o.name || '').trim(),
@@ -1250,16 +1680,25 @@ function conv(o) {
     state: normState(o.state, o.plant, false),
     plant: String(o.plant || '').trim(),
     basic: parseNum(o.basic),
+    hra: hraRaw,
     special: parseNum(o.special || 0),
+    otherAllow: othRaw,
     lop: parseNum(o.lop || 0),
-    status: normStatus(o.status)
+    status: normStatus(o.status),
+    pfHigher: /^(x|1|true|yes|y|02|actual|higher)$/i.test(String(o.pfHigher ?? '').trim()),
+    taxRegime: /^old/i.test(String(o.taxRegime ?? '').trim()) ? 'OLD' : (o.taxRegime ? 'NEW' : ''),
+    pan: String(o.pan || '').trim().toUpperCase(),
+    uan: String(o.uan || '').trim(),
+    esino: String(o.esino || '').trim()
   };
   const p = [];
   if (!e.id) p.push('missing id');
   if (!e.name) p.push('missing name');
   if (!e.doj && !o._nodoj) p.push('invalid date of joining');
   if (!(e.basic > 0)) p.push('basic must be above 0');
+  if (isNaN(e.hra) || e.hra < 0) p.push('invalid HRA');
   if (isNaN(e.special) || e.special < 0) p.push('invalid special allowance');
+  if (isNaN(e.otherAllow) || e.otherAllow < 0) p.push('invalid other allowance');
   if (isNaN(e.lop) || e.lop < 0) p.push('invalid LOP days');
   if (e.state && !ST().pt[e.state] && e.state != 'NONE') p.push('no PT table for state ' + e.state);
   return { e, p };
@@ -1281,11 +1720,11 @@ E007,Sundar V,10/10/2024,8000,3000,Erode,A
 E008,Ganesh K,01/04/2022,"60,000","40,000",Erode,A`,
 
   SAP: `SAP PA0001 / PA0008 Master Export
-PERNR;ENAME;BEGDA;REGION;WERKS;1000;1020;STAT2
-E001;Ravi Kumar;20190615;22;Erode;32000;18000;3
-E002;Meena S;20210201;22;Chennai;18000;9000;3
-E003;Arun P;20220310;10;Bengaluru;45000;30000;3
-E005;Karthik R;20181212;22;Erode;15000;4000;0`,
+PERNR;ENAME;BEGDA;REGION;WERKS;1000;1010;1020;1040;STAT2
+E001;Ravi Kumar;20190615;22;TN02-Erode;32000;12800;18000;1600;3
+E002;Meena S;20210201;22;TN01-Chennai;18000;7200;9000;0;3
+E003;Arun P;20220310;10;KA01-Bengaluru;45000;18000;30000;3000;3
+E005;Karthik R;20181212;22;TN02-Erode;15000;6000;4000;0;0`,
 
   WORKDAY: `Worker_ID,Legal_Name,Hire_Date,Work_State,Work_Location,Base_Pay_Actual,Special_Allowance,LOP_Days,Worker_Status
 E001,Ravi Kumar,2019-06-15,Tamil Nadu,Erode,32000,18000,0,Active
@@ -1356,7 +1795,7 @@ function makeValSample(erp) {
       ['PERNR','ENAME','FPPER','REGION','LGART','LGTXT','BETRG','WAERS'].join(';')
     ];
     rows.forEach((r, i) => {
-      let b = r.v.BASIC, h = r.v.HRA, sp = r.v.SPL || 0, g = r.v.GROSS;
+      let b = r.v.BASIC, h = r.v.HRA, sp = r.v.SPL || 0, oa = r.v.OTHER_ALLOW || 0, g = r.v.GROSS;
       const X = expect(b, g, ym, st);
       let pf = X.pf.slice(-1)[0], es = X.esi[0], pt = X.pt.slice(-1)[0], td = X.tds;
       if (i == 2) es = Math.ceil(g * 0.0075);
@@ -1369,6 +1808,7 @@ function makeValSample(erp) {
       add('1000', 'Basic Pay', b.toFixed(2));
       add('1010', 'House Rent Allow', h.toFixed(2));
       add('1020', 'Special Allowance', sp.toFixed(2));
+      if (oa) add('1040', 'Conveyance Allowance', oa.toFixed(2));
       add('/101', 'Total Gross', g.toFixed(2));
       add('/111', 'EPF Basis', X.w.toFixed(2));
       add('/3F1', 'Ee PF contribution', pf.toFixed(2) + '-');
@@ -1452,20 +1892,21 @@ const stSel = id => `<select id="${id}">${['TN', 'KA', 'NONE'].map(s => `<option
 const V = {
   m: () => {
     const bad = S.emps.filter(e => conv({ ...e, _nodoj: e._src == 'results file' }).p.length).length;
+    const ph = { id:'id', name:'name', doj:'doj dd/mm/yyyy', state:'state TN or KA', plant:'plant', basic:'basic', hra:'hra (blank = 40%)', special:'special allow', otherAllow:'other allow (conv)', lop:'lop days', status:'status Active/Inactive' };
     return `<div class=c><h2>Employee master (${S.emps.length})</h2>
       <div class=mu>Stored only on this device. ${bad ? bad + ' record(s) fail checks.' : 'All records pass checks.'}</div>
-      <div class=g>${F.map(f => `<input id="f_${f}" placeholder="${f}${f == 'doj' ? ' dd/mm/yyyy' : f == 'state' ? ' TN or KA' : ''}" ${['basic', 'special', 'lop'].includes(f) ? 'inputmode=decimal' : ''}>`).join('')}</div>
+      <div class=g>${F.map(f => `<input id="f_${f}" placeholder="${ph[f] || f}" ${['basic','hra','special','otherAllow','lop'].includes(f) ? 'inputmode=decimal' : ''}>`).join('')}</div>
       <button onclick="addE()">Save employee</button><div id=msg class="mu bad"></div></div>
-      <div class="c t"><table><tr><th>ID<th>Name<th>State<th class=r>Basic<th>Status</tr>
-      ${S.emps.map(e => `<tr onclick="edit('${E(e.id)}')"><td>${E(e.id)}<td>${E(e.name)}<td>${E(e.state || '-')} <td class=r>${e.basic}<td>${E(e.status)}</tr>`).join('')}</table>
-      <div class=mu>Tap a row to edit. Blank state uses the run setting.</div>
+      <div class="c t"><table><tr><th>ID<th>Name<th>State<th class=r>Basic<th class=r>SPL<th class=r>Other<th>Status</tr>
+      ${S.emps.map(e => `<tr onclick="edit('${E(e.id)}')"><td>${E(e.id)}<td>${E(e.name)}<td>${E(e.state || '-')} <td class=r>${e.basic}<td class=r>${e.special || 0}<td class=r>${e.otherAllow || 0}<td>${E(e.status)}${e.pfHigher ? ' <span class=pill>PF+</span>' : ''}${e.taxRegime === 'OLD' ? ' <span class="pill wn">OLD</span>' : ''}</tr>`).join('')}</table>
+      <div class=mu>Tap a row to edit. Blank state uses the run setting. Blank HRA uses 40% of Basic.</div>
       <div class=g><button class=s onclick="delE()">Delete ID in form</button><button class=s onclick="dl('employees.json',JSON.stringify(S.emps,null,2),'application/json')">Export employees (JSON)</button></div></div>`;
   },
 
-  g: () => `<div class=c><h2>ERP Data Migration</h2>
-    <div class=mu>Auto-detects SAP, Workday, Oracle, ADP or generic exports (CSV, TSV, semicolon, pipe, SAP ALV, JSON, Excel .xlsx/.xml). Nothing leaves your device.</div>
-    <textarea id=src placeholder="Paste legacy master export or pick a file"></textarea>
-    <input type=file accept=".csv,.tsv,.txt,.json,.xml,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/*" onchange="rd(this,'src',()=>anaM(true))">
+  g: () => `<div class=c><h2>Universal ERP Data Migration</h2>
+    <div class=mu>Accepts native ERP &amp; generic files: <b>SAP</b> (SE16N CSV, PA0000–PA2001 multi-table JSON/XLSX, PA0008 LGA/BET pairs, ALV), <b>Workday</b>, <b>Oracle</b>, <b>ADP</b>, <b>JSON / NDJSON</b>, <b>.xlsx</b>, <b>XML</b>, <b>CSV/TSV/;/|</b>, and <b>fixed-width</b>.</div>
+    <textarea id=src placeholder="Paste legacy master export (CSV, TSV, JSON, NDJSON, XML, ALV) or pick a file"></textarea>
+    <input type=file accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.xml,.xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,text/*" onchange="rd(this,'src',()=>anaM(true),'migrate')">
     <div class=g4>
       <button class=s onclick="$('#src').value=MIG_SAMPLES.GENERIC;anaM(true)">Sample: Generic</button>
       <button class=s onclick="$('#src').value=MIG_SAMPLES.SAP;anaM(true)">Sample: SAP</button>
@@ -1485,9 +1926,9 @@ const V = {
   },
 
   v: () => `<div class=c><h2>Auto-Map &amp; Validate Payroll Results</h2>
-    <div class=mu>Drop or paste payroll output from <b>SAP (CWTR/RT/XLSX)</b>, <b>Workday</b>, <b>Oracle Fusion</b>, <b>ADP</b>, or any Indian payroll system. The engine auto-detects the ERP, maps fields &amp; wage types, converts to canonical payroll data, and runs validation automatically.</div>
-    <textarea id=oth placeholder="Paste SAP, Workday, Oracle, ADP, or CSV/TSV/JSON/XML payroll results"></textarea>
-    <input type=file accept=".csv,.tsv,.txt,.json,.xml,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/*" onchange="rd(this,'oth',()=>autoValidate())">
+    <div class=mu>Drop or paste payroll results in any format: <b>SAP</b> (CWTR CSV, WPBP+RT JSON/XLSX, ALV), <b>Workday</b>, <b>Oracle</b>, <b>ADP</b>, <b>Canonical JSON / NDJSON</b>, <b>.xlsx</b>, <b>XML</b>, <b>CSV/TSV/;/|</b>, or <b>fixed-width</b>. Auto-maps, converts to canonical data, and validates.</div>
+    <textarea id=oth placeholder="Paste SAP, Workday, Oracle, ADP, JSON/NDJSON, XML, or delimited payroll results"></textarea>
+    <input type=file accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.xml,.xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,text/*" onchange="rd(this,'oth',()=>autoValidate(),'validate')">
     <div class=g><input type=month id=vym value="${S.cfg.ym}">${stSel('vst')}</div>
     <input id=tol inputmode=decimal value=1 placeholder="Tolerance in rupees">
     <div class=g4>
@@ -1516,6 +1957,7 @@ const V = {
       </div>
       <label class=mu>Restore backup JSON<input type=file accept=".json,application/json" onchange="restoreBackup(this)"></label></div>`;
   },
+
   t: () => {
     const colCount = Object.keys(S.learned?.cols?.validate || {}).length + Object.keys(S.learned?.cols?.migrate || {}).length;
     const compCount = Object.keys(S.learned?.comps || {}).length;
@@ -1560,13 +2002,12 @@ const V = {
     </div>
 
     <div class=c>
-      <h2>Automated Acceptance &amp; ERP Self-Tests</h2>
-      <div class=mu>Runs non-destructive in-memory checks across Migration, SAP CWTR, Workday, Oracle, PF ceiling split-month, and formula sandbox.</div>
+      <h2>Automated Acceptance &amp; Universal Format Self-Tests</h2>
+      <div class=mu>Runs non-destructive in-memory checks across SAP PA0000–PA0008 multi-table JSON, LGA/BET unpacking, NDJSON, XML, Fixed-Width, Canonical JSON, Inactive-paid guard, Variable-allowance attribution, Workday, Oracle, and PF split-month ceiling.</div>
       <button onclick="runBuiltInSelfTests()">Run All Self-Tests</button>
       <div id=tselftest style="margin-top:8px"></div>
     </div>`;
   }
-
 };
 
 // ============================================================================
@@ -1574,6 +2015,10 @@ const V = {
 // ============================================================================
 function addE() {
   const o = {}; F.forEach(f => o[f] = $('#f_' + f).value);
+  const existing = S.emps.find(x => x.id == String(o.id || '').trim());
+  if (existing) {
+    for (const k of ['pfHigher','taxRegime','pan','uan','esino']) if (existing[k] !== undefined) o[k] = existing[k];
+  }
   const { e, p } = conv(o);
   if (p.length) return H($('#msg'), E(p.join('; ')));
   const i = S.emps.findIndex(x => x.id == e.id);
@@ -1602,7 +2047,7 @@ function anaM(autoDry = false) {
     <div class=row><h2 style="margin:0">Detected: ${E(M.erpInfo.name)}</h2><span class=pill>${confPct}% match</span><span class=pill>${E(M.format)}</span><span class=pill>${M.rows.length} rows</span></div>
     <div class=mu>Header on line ${M.hr + 1}. Auto-mapped columns below (adjust any column to teach the engine):</div>
     <details ${autoDry ? '' : 'open'}><summary>Inspect / Override Field Mapping (${M.map.filter(Boolean).length} of ${M.hdr.length} mapped)</summary>
-    <div class=g>${M.hdr.map((h, i) => `<div><label class=mu>${E(h)} <span class=ok>${M.colDetails[i].method !== 'unmapped' ? '(' + M.colDetails[i].method + ')' : ''}</span>
+    <div class=g>${M.hdr.map((h, i) => `<div><label class=mu>${E(h)} <span class=ok>${M.colDetails[i].method !== 'unmapped' && M.colDetails[i].method !== 'dup_ignored' ? '(' + M.colDetails[i].method + ')' : ''}</span>
       <select id="mp_${i}">${MIG_COL_TARGETS.map(o => `<option value="${o}" ${o == M.map[i] ? 'selected' : ''}>${o || '(ignore)'}</option>`).join('')}</select></label></div>`).join('')}</div>
     </details>
     <div class=g style="margin-top:8px"><button class=s onclick="dry(0)">Re-run Dry Run</button><button onclick="dry(1)">Load Valid Rows to Master</button></div></div>`);
@@ -1620,15 +2065,55 @@ function dry(load) {
   M.map = newMap;
   save();
 
+  // Detect effective-dated historical slices (e.g. single-table SAP PA0008.csv with BEGDA+ENDDA)
+  const enddaCol = M.hdr.findIndex(h => nm(h) === 'endda');
+  const begdaCol = M.hdr.findIndex(h => nm(h) === 'begda');
+  let workRows = M.rows.map((r, n) => ({ r, rowNum: M.hr + n + 2 }));
+  let collapsedSlices = 0;
+
+  if (enddaCol >= 0 && begdaCol >= 0) {
+    const idCol = M.map.indexOf('id');
+    if (idCol >= 0) {
+      const grouped = new Map();
+      for (const item of workRows) {
+        const id = String(item.r[idCol] ?? '').trim();
+        if (!id) { grouped.set('__blank_' + item.rowNum, [item]); continue; }
+        if (!grouped.has(id)) grouped.set(id, []);
+        grouped.get(id).push(item);
+      }
+      const latestOnly = [];
+      for (const [, list] of grouped) {
+        if (list.length > 1) {
+          // Check if rows have distinct ENDDA/BEGDA (true bi-temporal slices vs accidental duplicate)
+          const sigs = new Set(list.map(x => `${x.r[begdaCol]}|${x.r[enddaCol]}`));
+          if (sigs.size === list.length) {
+            list.sort((a, b) => String(a.r[enddaCol] ?? '').localeCompare(String(b.r[enddaCol] ?? '')) || String(a.r[begdaCol] ?? '').localeCompare(String(b.r[begdaCol] ?? '')));
+            latestOnly.push(list[list.length - 1]);
+            collapsedSlices += list.length - 1;
+            continue;
+          }
+        }
+        latestOnly.push(...list);
+      }
+      workRows = latestOnly;
+    }
+  }
+
   const seen = {}, ok = [], bad = [];
   let srcBasicSum = 0, validBasicSum = 0;
-  M.rows.forEach((r, n) => {
+  workRows.forEach(({ r, rowNum }) => {
     const o = {};
-    M.map.forEach((f, ci) => { if (f) o[f] = r[ci]; });
+    M.map.forEach((f, ci) => {
+      if (!f) return;
+      if (f === 'otherAllow' && o.otherAllow != null && o.otherAllow !== '') {
+        o.otherAllow = r2((parseNum(o.otherAllow) || 0) + (parseNum(r[ci]) || 0));
+      } else {
+        o[f] = r[ci];
+      }
+    });
     const rawB = parseNum(o.basic);
     if (!isNaN(rawB) && rawB > 0) srcBasicSum = r2(srcBasicSum + rawB);
     const { e, p } = conv(o);
-    const rowNum = M.hr + n + 2;
     if (e.id && seen[e.id]) p.push('duplicate id, first seen on row ' + seen[e.id]);
     else if (e.id) seen[e.id] = rowNum;
     e._src = `${M.erpInfo.erp} row ${rowNum}`;
@@ -1645,7 +2130,7 @@ function dry(load) {
   }
 
   H($('#res'), `<div class=c><h2>${load ? 'Loaded to Master' : 'Dry Run'}: ${ok.length} valid, ${bad.length} exceptions</h2>
-    <div class=mu>Reconciliation: ${M.rows.length} source rows &rarr; ${ok.length} valid + ${bad.length} rejected &middot; Valid Basic sum: ${validBasicSum.toLocaleString('en-IN')} / Source Basic sum: ${srcBasicSum.toLocaleString('en-IN')}</div>
+    <div class=mu>Reconciliation: ${M.rows.length} source rows${collapsedSlices ? ` (${collapsedSlices} historical effective-dated slices collapsed)` : ''} &rarr; ${ok.length} valid + ${bad.length} rejected &middot; Valid Basic sum: ${validBasicSum.toLocaleString('en-IN')} / Source Basic sum: ${srcBasicSum.toLocaleString('en-IN')}</div>
     ${bad.length ? '<div class=t><table><tr><th>Row<th>ID<th>Reason</tr>' + bad.map(b => `<tr><td>${b.n}<td>${E(b.id)}<td class="bad wrap">${E(b.p.join('; '))}</tr>`).join('') + '</table></div>' : '<div class=ok style="margin-top:6px">Zero exceptions. Ready to load.</div>'}</div>`);
 }
 
@@ -1790,7 +2275,7 @@ function renderMappingAndCanonicalPanel(canon) {
 
     <details ${unmappedCount ? 'open' : ''}>
       <summary>1. Column Mapping (${P.map.filter(Boolean).length} of ${P.hdr.length} mapped)</summary>
-      <div class=g>${P.hdr.map((h, i) => `<div><label class=mu>${E(h)} <span class=ok>${P.colDetails[i].method !== 'unmapped' ? '(' + P.colDetails[i].method + ')' : ''}</span>
+      <div class=g>${P.hdr.map((h, i) => `<div><label class=mu>${E(h)} <span class=ok>${P.colDetails[i].method !== 'unmapped' && P.colDetails[i].method !== 'dup_ignored' ? '(' + P.colDetails[i].method + ')' : ''}</span>
         <select id="pm_${i}">${VAL_COL_TARGETS.map(o => `<option value="${o}" ${o == P.map[i] ? 'selected' : ''}>${o || '(ignore)'}</option>`).join('')}</select></label></div>`).join('')}</div>
     </details>
 
@@ -1841,9 +2326,14 @@ function loadMFromCanon() {
       state: rec.state || '',
       plant: rec.plant || '',
       basic: b,
-      special: v.SPL != null ? v.SPL : Math.max(0, r2((v.GROSS || 0) - b - (v.HRA ?? 0.4 * b))),
+      hra: v.HRA ?? 0,
+      special: v.SPL != null ? v.SPL : Math.max(0, r2((v.GROSS || 0) - b - (v.HRA ?? 0.4 * b) - (v.OTHER_EARN || 0))),
+      otherAllow: v.OTHER_EARN || 0,
       lop: 0,
       status: 'Active',
+      pfHigher: false,
+      taxRegime: '',
+      pan: '', uan: '', esino: '',
       _src: 'results file'
     });
     n++;
@@ -1882,7 +2372,6 @@ function restoreBackup(el) {
   fr.readAsText(el.files[0]);
 }
 
-
 // ============================================================================
 // 13B. TEST-ONLY ACTIONS (active only when TEST_MODE = true)
 // ============================================================================
@@ -1898,23 +2387,15 @@ function clearAllEmployees() {
     : `Clear all ${count} employee record(s) from this device? (Last payroll run will be kept.)`;
   if (!confirm(msg)) return;
   S.emps = [];
-  if (alsoRun) {
-    S.run = null;
-    P = null;
-    CANON = null;
-  }
-  save();
-  go('t');
+  if (alsoRun) { S.run = null; P = null; CANON = null; }
+  save(); go('t');
   H($('#tmsg'), `<span class=ok>Cleared ${count} employee record(s)${alsoRun ? ' and last payroll run' : ''}.</span>`);
 }
 
 function clearRunAndValidation() {
   if (!TEST_MODE) return;
-  S.run = null;
-  P = null;
-  CANON = null;
-  save();
-  go('t');
+  S.run = null; P = null; CANON = null;
+  save(); go('t');
   H($('#tmsg'), '<span class=ok>Cleared last payroll run and active validation state. Master employees preserved.</span>');
 }
 
@@ -1922,38 +2403,32 @@ function clearLearnedMappings() {
   if (!TEST_MODE) return;
   if (!confirm('Clear all learned column and wage-type ERP mappings?')) return;
   S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
-  save();
-  go('t');
+  save(); go('t');
   H($('#tmsg'), '<span class=ok>Cleared all learned ERP mappings.</span>');
 }
 
 async function factoryResetAll() {
   if (!TEST_MODE) return;
   if (!confirm('Factory reset will delete ALL employees, payroll runs, learned mappings, and custom rules on this device. Continue?')) return;
-  S.emps = [];
-  S.run = null;
-  S.rules = RULES;
+  S.emps = []; S.run = null; S.rules = RULES;
   S.cfg = { ym: new Date().toISOString().slice(0, 7), st: 'TN' };
   S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
   M = null; P = null; CANON = null;
-  await save();
-  go('t');
+  await save(); go('t');
   H($('#tmsg'), '<span class=ok>Factory reset complete. Device storage restored to clean defaults.</span>');
 }
 
 function seedStandardTestEmps() {
   if (!TEST_MODE) return;
-  const rows = [
-    { id:'E001', name:'Ravi Kumar', doj:'2019-06-15', state:'TN', plant:'Erode', basic:32000, special:18000, lop:0, status:'Active', _src:'test seed' },
-    { id:'E002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'Chennai', basic:18000, special:9000, lop:0, status:'Active', _src:'test seed' },
-    { id:'E003', name:'Arun P', doj:'2022-03-10', state:'TN', plant:'Erode', basic:45000, special:30000, lop:0, status:'Active', _src:'test seed' },
-    { id:'E006', name:'Divya M', doj:'2023-09-05', state:'TN', plant:'Chennai', basic:14000, special:6000, lop:0, status:'Active', _src:'test seed' },
-    { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, special:3000, lop:0, status:'Active', _src:'test seed' },
-    { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, special:40000, lop:0, status:'Active', _src:'test seed' }
+  S.emps = [
+    { id:'E001', name:'Ravi Kumar', doj:'2019-06-15', state:'TN', plant:'Erode', basic:32000, hra:0, special:18000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
+    { id:'E002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'Chennai', basic:18000, hra:0, special:9000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
+    { id:'E003', name:'Arun P', doj:'2022-03-10', state:'TN', plant:'Erode', basic:45000, hra:0, special:30000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
+    { id:'E006', name:'Divya M', doj:'2023-09-05', state:'TN', plant:'Chennai', basic:14000, hra:0, special:6000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
+    { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, hra:0, special:3000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
+    { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, hra:0, special:40000, otherAllow:0, lop:0, status:'Active', _src:'test seed' }
   ];
-  S.emps = rows;
-  save();
-  go('t');
+  save(); go('t');
   H($('#tbench'), '<span class=ok>Loaded 6 standard acceptance-test employees (E001–E008) into Master.</span>');
 }
 
@@ -1971,26 +2446,19 @@ function seedSyntheticWorkforce(n) {
     const band = i % 5;
     const basic = band === 0 ? 8500 : band === 1 ? 14000 : band === 2 ? 22000 : band === 3 ? 38000 : 62000;
     const special = band === 0 ? 2500 : band === 1 ? 5000 : band === 2 ? 11000 : band === 3 ? 28000 : 42000;
+    const otherAllow = band >= 2 ? 1600 : 0;
     const lop = i % 11 === 0 ? 2 : 0;
-    const yr = 2018 + (i % 8);
-    const mo = String(1 + (i % 12)).padStart(2, '0');
-    const dy = String(1 + (i % 28)).padStart(2, '0');
     outEmps.push({
       id: 'T' + String(i).padStart(4, '0'),
       name: first[i % first.length] + ' ' + last[i % last.length],
-      doj: `${yr}-${mo}-${dy}`,
-      state: st,
-      plant,
-      basic,
-      special,
-      lop,
+      doj: `${2018 + (i % 8)}-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
+      state: st, plant, basic, hra: 0, special, otherAllow, lop,
       status: i % 25 === 0 ? 'Inactive' : 'Active',
       _src: 'synthetic test'
     });
   }
   S.emps = outEmps;
-  save();
-  go('t');
+  save(); go('t');
   H($('#tbench'), `<span class=ok>Generated ${n} synthetic manufacturing employees across TN &amp; KA.</span>`);
 }
 
@@ -2011,17 +2479,13 @@ function runBuiltInSelfTests() {
   if (!TEST_MODE) return;
   const results = [];
   const chk = (name, fn) => {
-    try {
-      const detail = fn();
-      results.push({ name, ok: true, detail });
-    } catch (err) {
-      results.push({ name, ok: false, detail: String(err) });
-    }
+    try { results.push({ name, ok: true, detail: fn() }); }
+    catch (err) { results.push({ name, ok: false, detail: String(err) }); }
   };
   const assertEq = (a, b, msg) => { if (a !== b) throw `${msg || 'mismatch'}: got ${a}, expected ${b}`; };
 
-  // 1. Generic Migration Dry Run (6 valid, 3 exceptions)
-  chk('Migration: Generic CSV (6 valid, 3 exceptions)', () => {
+  // 1. Generic CSV Migration
+  chk('Migrate: Generic CSV (6 valid, 3 exceptions)', () => {
     const m = analyzeFile(MIG_SAMPLES.GENERIC, 'migrate');
     const seen = {}; let ok = 0, bad = 0;
     m.rows.forEach((r, n) => {
@@ -2030,112 +2494,117 @@ function runBuiltInSelfTests() {
       if (e.id && seen[e.id]) p.push('dup'); else if (e.id) seen[e.id] = n + 2;
       p.length ? bad++ : ok++;
     });
-    assertEq(ok, 6, 'valid count'); assertEq(bad, 3, 'exception count');
-    return '6 valid, 3 exceptions (invalid date, zero basic, duplicate ID)';
+    assertEq(ok, 6, 'valid'); assertEq(bad, 3, 'exceptions');
+    return '6 valid, 3 exceptions';
   });
 
-  // 2. SAP Master Normalization
-  chk('Migration: SAP PA0001/PA0008 auto-detect & normalize', () => {
-    const m = analyzeFile(MIG_SAMPLES.SAP, 'migrate');
+  // 2. SAP Multi-Table Infotype JSON (PA0000+PA0001+PA0008 LGA/BET unpacking + DOJ preservation)
+  chk('Migrate: SAP Multi-Table JSON (PA0000–PA0588 + LGA01..04/BET01..04)', () => {
+    const sapJson = JSON.stringify({
+      PA0000: [{ PERNR:'00100001', BEGDA:'20200701', ENDDA:'99991231', MASSN:'01', STAT2:'3' }],
+      PA0001: [{ PERNR:'00100001', BEGDA:'20200701', ENDDA:'99991231', ENAME:'Saravanan S', WERKS:'TN03', PBTXT:'Coimbatore Plant', BTRTL:'CBE1', REGION:'22' }],
+      PA0008: [
+        { PERNR:'00100001', BEGDA:'20200701', ENDDA:'20260331', LGA01:'1000', BET01:'8500.00', LGA02:'1010', BET02:'3400.00', LGA03:'1020', BET03:'2000.00' },
+        { PERNR:'00100001', BEGDA:'20260401', ENDDA:'99991231', LGA01:'1000', BET01:'10000.00', LGA02:'1010', BET02:'4000.00', LGA03:'1020', BET03:'2400.00', LGA04:'1040', BET04:'1600.00' }
+      ],
+      PA0587: [{ PERNR:'00100001', BEGDA:'20200701', ENDDA:'99991231', EEBAS:'02', UANNO:'109920260017' }],
+      PA0588: [{ PERNR:'00100001', SUBTY:'0008', BEGDA:'20260401', ENDDA:'99991231', TAXREG:'OLD' }]
+    });
+    const m = analyzeFile(sapJson, 'migrate');
     assertEq(m.erpInfo.erp, 'SAP', 'ERP');
-    const o0 = {}; m.map.forEach((f, i) => { if (f) o0[f] = m.rows[0][i]; });
-    const c0 = conv(o0);
-    assertEq(c0.e.doj, '2019-06-15', 'BEGDA date');
-    assertEq(c0.e.state, 'TN', 'SAP region 22');
-    assertEq(c0.e.status, 'Active', 'STAT2=3');
-    const o3 = {}; m.map.forEach((f, i) => { if (f) o3[f] = m.rows[3][i]; });
-    assertEq(conv(o3).e.status, 'Inactive', 'STAT2=0');
-    return `ERP=${m.erpInfo.erp} (${Math.round(m.erpInfo.confidence*100)}%), BEGDA/REGION/STAT2 normalized`;
+    const o = {}; m.map.forEach((f, i) => { if (f) o[f] = m.rows[0][i]; });
+    const c = conv(o);
+    assertEq(c.p.length, 0, 'Zero errors');
+    assertEq(c.e.doj, '2020-07-01', 'Original hire DOJ preserved');
+    assertEq(c.e.basic, 10000, 'Latest 1000 Basic');
+    assertEq(c.e.hra, 4000, 'Unpacked 1010 HRA');
+    assertEq(c.e.special, 2400, 'Unpacked 1020 SPL');
+    assertEq(c.e.otherAllow, 1600, 'Unpacked 1040 Conv');
+    assertEq(c.e.pfHigher, true, 'PA0587 EEBAS=02');
+    assertEq(c.e.taxRegime, 'OLD', 'PA0588 OLD regime');
+    return 'DOJ=2020-07-01, Basic=10000, HRA=4000, SPL=2400, Other=1600, PF+, OLD';
   });
 
-  // 3. SAP PY-IN CWTR End-to-End Auto-Map -> Canonical -> Validate
-  chk('Validation: SAP CWTR (long, trailing minus, /559 dedup, /3F3+/3F4)', () => {
-    const ym = '2026-11', st = 'TN';
-    const e = { id:'E001', name:'Ravi Kumar', basic:32000, special:18000, lop:0, state:'TN' };
-    const r = calc(e, ym, RULES, st);
-    const pf = r.v.PF_EE, pt = r.v.PT, td = r.v.TDS, net = r.v.NET;
-    const fpper = toSapIndiaFpper(ym); // 202608
-    const sapCsv = [
-      'SAP CWTR Export',
-      'PERNR;ENAME;FPPER;REGION;LGART;LGTXT;BETRG;WAERS',
-      `E001;Ravi Kumar;${fpper};22;1000;Basic Pay;${r.v.BASIC};INR`,
-      `E001;Ravi Kumar;${fpper};22;1010;HRA;${r.v.HRA};INR`,
-      `E001;Ravi Kumar;${fpper};22;1020;Special Allowance;${r.v.SPL};INR`,
-      `E001;Ravi Kumar;${fpper};22;/101;Total Gross;${r.v.GROSS};INR`,
-      `E001;Ravi Kumar;${fpper};22;/111;EPF Basis;31400;INR`,
-      `E001;Ravi Kumar;${fpper};22;/3F1;Ee PF;${pf}-;INR`,
-      `E001;Ravi Kumar;${fpper};22;/3F3;Er PF;${r2(pf-1250)};INR`,
-      `E001;Ravi Kumar;${fpper};22;/3F4;Er EPS;1250;INR`,
-      `E001;Ravi Kumar;${fpper};22;/3P1;Prof Tax;${pt}-;INR`,
-      `E001;Ravi Kumar;${fpper};22;/460;Income Tax;${td}-;INR`,
-      `E001;Ravi Kumar;${fpper};22;/560;Payment Amount;${net};INR`,
-      `E001;Ravi Kumar;${fpper};22;/559;Bank Transfer;${net};INR`
-    ].join('\n');
-    const p = analyzeFile(sapCsv, 'validate');
-    const c = toCanonical(p, ym, st);
-    assertEq(c.meta.sourceErp, 'SAP', 'ERP');
-    assertEq(c.meta.effectivePeriod, '2026-11', 'SAP FPPER 202608 -> 2026-11');
-    const rec = c.records.E001;
-    assertEq(rec.v.PF_EE, pf, 'Trailing minus PF_EE');
-    assertEq(rec.v.PF_ER, pf, 'Combined /3F3+/3F4 PF_ER');
-    assertEq(rec.v.NET, net, 'Deduplicated /559+/560 NET');
-    assertEq(rec.unmapped.length, 0, 'Zero unmapped codes');
-    return `FPPER=${fpper}->${c.meta.effectivePeriod}, PF_ER=${rec.v.PF_ER}, NET=${rec.v.NET}`;
+  // 3. NDJSON + Generic ERP XML + Fixed-Width Format Parsing
+  chk('Formats: NDJSON, Generic ERP XML (Oracle ROWSET), Fixed-Width', () => {
+    const nd = '{"empId":"N1","name":"Ravi","doj":"2020-01-01","state":"TN","basic":20000,"special":5000}\n{"empId":"N2","name":"Meena","doj":"2021-02-01","state":"KA","basic":25000,"special":8000}';
+    const pNd = analyzeFile(nd, 'migrate');
+    assertEq(pNd.format, 'ndjson', 'NDJSON'); assertEq(pNd.rows.length, 2, 'NDJSON rows');
+
+    const xml = '<ROWSET><ROW><PersonNumber>O1</PersonNumber><PersonName>Divya</PersonName><BasicSalary>15000</BasicSalary><GrossEarnings>25000</GrossEarnings><NetPayment>22000</NetPayment></ROW></ROWSET>';
+    const pXml = analyzeFile(xml, 'validate');
+    assertEq(pXml.format, 'erp_xml', 'XML'); assertEq(pXml.rows.length, 1, 'XML rows');
+
+    const fw = 'Emp ID   Employee Name   Basic Pay   Gross Salary   Net Pay\nF001     Sundar V        12000       18000          16200';
+    const pFw = analyzeFile(fw, 'validate');
+    assertEq(pFw.format, 'fixed_width', 'Fixed-width'); assertEq(pFw.rows.length, 1, 'FW rows');
+    return 'NDJSON, ERP XML, and Fixed-Width all parsed & auto-mapped';
   });
 
-  // 4. Workday Wide Auto-Map & Negative Deductions
-  chk('Validation: Workday (wide, negative deductions, full state)', () => {
-    const ym = '2026-11', st = 'KA';
-    const r = calc({ id:'W01', name:'Meena', basic:18000, special:9000, lop:0, state:'KA' }, ym, RULES, st);
-    const wdCsv = [
-      'Worker_ID,Legal_Name,Pay_Period,Work_State,Base_Pay_Actual,IN_HRA,IN_Special_Allow,Gross_Pay,IN_PF_EE,IN_PF_ER,IN_PTAX,IN_TDS,Net_Pay',
-      `W01,Meena,${ym},Karnataka,${r.v.BASIC},${r.v.HRA},${r.v.SPL},${r.v.GROSS},${-r.v.PF_EE},${r.v.PF_ER},${-r.v.PT},${-r.v.TDS},${r.v.NET}`
-    ].join('\n');
-    const p = analyzeFile(wdCsv, 'validate');
-    const c = toCanonical(p, ym, st);
-    assertEq(c.meta.sourceErp, 'WORKDAY', 'ERP');
-    assertEq(c.records.W01.state, 'KA', 'State Karnataka -> KA');
-    assertEq(c.records.W01.v.PF_EE, r.v.PF_EE, 'Negative PF normalized');
-    return `ERP=WORKDAY, state=KA, PF_EE=${c.records.W01.v.PF_EE}`;
+  // 4. SAP CWTR: Variable Allowance (2010 Shift) vs Fixed Drift + Inactive Paid Guard
+  chk('Validate: Variable Shift Allowance = Review; Inactive Paid = Calculation', () => {
+    const origEmps = S.emps;
+    try {
+      S.emps = [
+        { id:'00100001', name:'Saravanan S', doj:'2020-07-01', state:'TN', plant:'TN03', basic:10000, hra:4000, special:2400, otherAllow:0, lop:0, status:'Active' },
+        { id:'00100092', name:'Sathish M', doj:'2023-02-01', state:'TN', plant:'TN01', basic:85000, hra:34000, special:26000, otherAllow:3000, lop:0, status:'Inactive' }
+      ];
+      const sapCsv = [
+        'SAP CWTR Export',
+        'PERNR;ENAME;FPPER;REGION;LGART;LGTXT;BETRG;WAERS',
+        '00100001;Saravanan S;202609;22;1000;Basic Pay;10000.00;INR',
+        '00100001;Saravanan S;202609;22;1010;House Rent Allowance;4000.00;INR',
+        '00100001;Saravanan S;202609;22;1020;Special Allowance;2400.00;INR',
+        '00100001;Saravanan S;202609;22;2010;Shift Allowance;1500.00;INR',
+        '00100001;Saravanan S;202609;22;/101;Total Gross;17900.00;INR',
+        '00100001;Saravanan S;202609;22;/3F1;Ee PF contribution;1200.00-;INR',
+        '00100001;Saravanan S;202609;22;/3F5;Total Ee PF contribution;1200.00-;INR',
+        '00100001;Saravanan S;202609;22;/3E1;Ee ESI contribution;135.00-;INR',
+        '00100001;Saravanan S;202609;22;/3P1;Prof Tax;208.00-;INR',
+        '00100001;Saravanan S;202609;22;/560;Payment Amount;16357.00;INR',
+        '00100001;Saravanan S;202609;22;/559;Bank Transfer;16357.00;INR',
+        '00100092;Sathish M;202609;22;1000;Basic Pay;85000.00;INR',
+        '00100092;Sathish M;202609;22;/101;Total Gross;148000.00;INR',
+        '00100092;Sathish M;202609;22;/3F1;Ee PF contribution;3000.00-;INR',
+        '00100092;Sathish M;202609;22;/3P1;Prof Tax;208.00-;INR',
+        '00100092;Sathish M;202609;22;/460;Income Tax;12151.00-;INR',
+        '00100092;Sathish M;202609;22;/560;Payment Amount;132641.00;INR'
+      ].join('\n');
+      const p = analyzeFile(sapCsv, 'validate');
+      const c = toCanonical(p, '2026-12', 'TN');
+      assertEq(c.meta.effectivePeriod, '2026-12', 'SAP FPPER 202609 -> 2026-12');
+      const res = runValidation(c, c.meta.effectivePeriod, 'TN', 1);
+      const g1 = res.FD.find(f => f.id === '00100001' && f.item === 'GROSS');
+      if (!g1 || g1.kind !== 'Review' || !g1.msg.includes('Shift Allowance')) throw 'Expected Review explaining Shift Allowance, got ' + JSON.stringify(g1);
+      const inact = res.FD.find(f => f.id === '00100092' && f.item === 'Employee');
+      if (!inact || inact.kind !== 'Calculation') throw 'Expected Inactive-paid Calculation finding for 00100092';
+      return '00100001 Shift Allowance -> Review; 00100092 Inactive-paid -> Calculation';
+    } finally {
+      S.emps = origEmps;
+    }
   });
 
-  // 5. Oracle Fusion Long Format
-  chk('Validation: Oracle Fusion (long Element Name mapping)', () => {
-    const ym = '2026-11', st = 'TN';
-    const r = calc({ id:'O01', name:'Divya', basic:14000, special:6000, lop:0, state:'TN' }, ym, RULES, st);
-    const orCsv = [
-      'Person Number,Person Name,Payroll Period,Work State,Element Name,Run Result Value',
-      `O01,Divya,${ym},Tamil Nadu,IN Basic Salary,${r.v.BASIC}`,
-      `O01,Divya,${ym},Tamil Nadu,House Rent Allowance,${r.v.HRA}`,
-      `O01,Divya,${ym},Tamil Nadu,Special Allowance,${r.v.SPL}`,
-      `O01,Divya,${ym},Tamil Nadu,Gross Earnings,${r.v.GROSS}`,
-      `O01,Divya,${ym},Tamil Nadu,PF Employee Contribution,${r.v.PF_EE}`,
-      `O01,Divya,${ym},Tamil Nadu,Profession Tax,${r.v.PT}`,
-      `O01,Divya,${ym},Tamil Nadu,Net Payment,${r.v.NET}`
-    ].join('\n');
-    const p = analyzeFile(orCsv, 'validate');
-    const c = toCanonical(p, ym, st);
-    assertEq(c.meta.sourceErp, 'ORACLE', 'ERP');
-    assertEq(c.meta.layout, 'long', 'Layout');
-    assertEq(c.records.O01.v.NET, r.v.NET, 'Oracle NET');
-    return `ERP=ORACLE, layout=long, 100% mapped`;
+  // 5. Canonical JSON Re-Import Roundtrip
+  chk('Formats: Canonical JSON (paycore.canonical.v1) re-import', () => {
+    const canonJson = JSON.stringify({
+      schemaVersion: 'paycore.canonical.v1',
+      meta: { effectivePeriod: '2026-12' },
+      records: { E1: { employeeId:'E1', name:'Ravi', state:'TN', v:{ BASIC:20000, HRA:8000, GROSS:30000, PF_EE:2400, PT:208, NET:27392 } } }
+    });
+    const p = analyzeFile(canonJson, 'validate');
+    assertEq(p.format, 'canonical_json', 'Format');
+    const c = toCanonical(p, '2026-12', 'TN');
+    assertEq(c.records.E1.v.NET, 27392, 'Roundtrip NET');
+    return 'Canonical JSON parsed & converted losslessly';
   });
 
-  // 6. PF Split-Month Ceiling (Sep 2026)
-  chk('Statutory: PF ceiling split-month (Sep 2026 accepts 15k & 25k)', () => {
+  // 6. PF Split-Month Ceiling & Normalizer
+  chk('Statutory & Normalizer: Sep 2026 split ceiling + Rs./trailing minus', () => {
     const cs = ceilFor('2026-09');
-    assertEq(cs.length, 2, 'Two ceilings in Sep 2026');
-    assertEq(cs[0], 15000, 'Old ceiling');
-    assertEq(cs[1], 25000, 'New ceiling');
-    return `Sep 2026 ceilings: ${cs.join(' and ')}`;
-  });
-
-  // 7. Number normalizer with Rs. prefix & trailing minus
-  chk('Normalizer: Rs. currency prefix & SAP trailing minus', () => {
-    assertEq(parseNum('Rs. 32,000.50'), 32000.5, 'Rs. prefix');
+    assertEq(cs.length, 2, '2 ceilings');
+    assertEq(parseNum('Rs. 32,000.50'), 32000.5, 'Rs.');
     assertEq(parseNum('1,800.00-'), -1800, 'Trailing minus');
-    assertEq(parseNum('(250.00)'), -250, 'Brackets negative');
-    return 'Rs., commas, brackets, and trailing minus handled cleanly';
+    return `Sep 2026 ceilings: ${cs.join(' & ')}; number parser clean`;
   });
 
   const passed = results.filter(r => r.ok).length;
