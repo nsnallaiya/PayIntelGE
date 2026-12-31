@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paycore-lab-v4';
+const CACHE_NAME = 'paycore-lab-v5';
 const ASSETS = [
   './',
   './index.html',

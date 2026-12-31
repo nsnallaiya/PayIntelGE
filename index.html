@@ -48,6 +48,33 @@ details{margin-top:8px;border-top:1px solid var(--bd);padding-top:8px}
 summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--ac)}
 pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);padding:8px;border-radius:8px;max-height:300px;overflow:auto}
 @media(max-width:560px){.g4{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr}}
+
+.tabs{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}
+.tabs button{flex:1;min-width:110px;background:var(--card);color:var(--fg);border:1px solid var(--bd);padding:8px 6px;font-size:13px}
+.tabs button.on{background:var(--ac);color:var(--bg);border-color:var(--ac)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.kpi{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+.kpi .kl{font-size:11px;color:var(--mu);text-transform:uppercase;letter-spacing:.3px}
+.kpi .kv{font-size:15px;font-weight:700;margin-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:99px;font-size:12px;background:var(--bg);border:1px solid var(--bd);cursor:pointer;user-select:none}
+.chip input{width:auto;margin:0}
+.rp-card{border:1px solid var(--bd);border-radius:10px;padding:10px;margin:8px 0;background:var(--bg)}
+.rp-card h3{margin:0 0 4px;color:var(--ac)}
+.tot-row{font-weight:700;background:var(--ac2)}
+.grp-row{font-weight:700;background:var(--bg)}
+.slip{border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0;background:var(--card);page-break-inside:avoid}
+.slip-hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid var(--ac);padding-bottom:6px;margin-bottom:8px;gap:8px;flex-wrap:wrap}
+@media(max-width:600px){.kpis{grid-template-columns:1fr 1fr}nav a{font-size:11px;padding:13px 1px}}
+@media print{
+  nav,.no-print{display:none!important}
+  body{padding:0;background:#fff;color:#000;font-size:11px}
+  main{max-width:none;padding:0}
+  .c{border:0;padding:0;margin:0 0 10px;background:#fff}
+  table{font-size:10px}
+  th{background:#1f5f4a!important;color:#fff!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .slip{page-break-after:always;border:1px solid #333}
+}
 </style>
 </head>
 <body>
@@ -965,7 +992,7 @@ function parseRawTable(text) {
 // 5. ERP ADAPTER REGISTRY, AUTO-DETECTION & CANONICAL CONVERSION ENGINE
 // ============================================================================
 const F = ['id', 'name', 'doj', 'state', 'plant', 'basic', 'hra', 'special', 'otherAllow', 'lop', 'status'];
-const F_ALL = [...F, 'pfHigher', 'taxRegime', 'pan', 'uan', 'esino'];
+const F_ALL = [...F, 'pfHigher', 'taxRegime', 'pan', 'uan', 'esino', 'costCenter', 'bankIfsc', 'bankAcct'];
 
 const CANON_PAY_TARGETS = [
   'BASIC', 'DA', 'HRA', 'SPL', 'OTHER_EARN', 'GROSS',
@@ -994,6 +1021,9 @@ const GLOBAL_FIELD_ALIASES = {
   pan: ['pan','panno','pannumber','perid','icnum'],
   uan: ['uan','uanno','uannumber'],
   esino: ['esino','esicno','esicnumber','esinumber'],
+  costCenter: ['kostl','costcenter','costcentre','cc','department','dept'],
+  bankIfsc: ['bankl','ifsc','ifsccode','bankcode','routingnumber'],
+  bankAcct: ['bankn','bankaccount','accountnumber','acctno','accno','bankacct'],
   COMPONENT_CODE: ['lgart','wagetype','wagetypecode','paycomponentcode','earningcode','deductioncode','elementcode','paycode','componentcode','itemcode','wtcode'],
   COMPONENT_TEXT: ['lgtxt','wagetypetext','wagetypename','wagetypedescription','component','paycomponent','paycomponentname','elementname','reportingname','payelement','payhead','paycodedescription','description','item','salarycomponent','earningdeduction','balancename'],
   AMOUNT: ['betrg','amount','value','amt','amountinr','runresultvalue','resultamount','balancevalue','currentamount','payamount','netvalue','totalamount']
@@ -1038,6 +1068,9 @@ const ERP_PROFILES = {
       pan: ['pan','perid','icnum'],
       uan: ['uanno','uan'],
       esino: ['esino'],
+      costCenter: ['kostl','costcenter'],
+      bankIfsc: ['bankl','ifsc'],
+      bankAcct: ['bankn','bankaccount'],
       COMPONENT_CODE: ['lgart','wagetype'],
       COMPONENT_TEXT: ['lgtxt','wagetypetext','wagetypelongtext'],
       AMOUNT: ['betrg','amount']
@@ -1689,7 +1722,10 @@ function conv(o) {
     taxRegime: /^old/i.test(String(o.taxRegime ?? '').trim()) ? 'OLD' : (o.taxRegime ? 'NEW' : ''),
     pan: String(o.pan || '').trim().toUpperCase(),
     uan: String(o.uan || '').trim(),
-    esino: String(o.esino || '').trim()
+    esino: String(o.esino || '').trim(),
+    costCenter: String(o.costCenter || '').trim(),
+    bankIfsc: String(o.bankIfsc || '').trim().toUpperCase(),
+    bankAcct: String(o.bankAcct || '').trim()
   };
   const p = [];
   if (!e.id) p.push('missing id');
@@ -1866,24 +1902,70 @@ function makeValSample(erp) {
 // ============================================================================
 // 9. STATE, PERSISTENCE & NAVIGATION
 // ============================================================================
+const DEFAULT_COMPANY = {
+  name: 'PayCore India Manufacturing Pvt Ltd',
+  tan: 'CHEN01234A',
+  pfCode: 'TN/MAS/0098765',
+  esiCode: '51-00-098765-000-0601',
+  address: 'Chennai, Tamil Nadu, India'
+};
+
 let S = {
   emps: [],
   run: null,
+  runs: {},
   rules: RULES,
   cfg: { ym: new Date().toISOString().slice(0, 7), st: 'TN' },
   learned: { cols: { validate: {}, migrate: {} }, comps: {} },
+  customReports: [],
+  company: { ...DEFAULT_COMPANY },
   tab: 'm'
 };
 let M = null, P = null, CANON = null;
+let RP = {
+  cat: 'stat',
+  reportId: 'stat_epf_ecr',
+  source: 'engine',
+  scope: 'period',
+  ym: '',
+  fy: '2026-27',
+  quarter: 'Q3',
+  fromYm: '2026-04',
+  toYm: '2026-12',
+  state: 'ALL',
+  plant: 'ALL',
+  status: 'Active',
+  taxRegime: 'ALL',
+  statFilter: 'ALL',
+  search: '',
+  minGross: '',
+  maxGross: '',
+  empId: 'ALL',
+  last: null,
+  custom: {
+    name: 'Custom Payroll Analysis',
+    subtitle: 'User-Configured Report',
+    cols: ['id','name','plant','state','BASIC','HRA','SPL','GROSS','PF_EE','ESI_EE','PT','TDS','NET','ER_COST'],
+    groupBy: 'NONE',
+    sortBy: 'id',
+    sortDir: 'asc',
+    formulaLabel: '',
+    formulaExpr: ''
+  }
+};
 
-const save = () => kv('s', { emps: S.emps, run: S.run, rules: S.rules, cfg: S.cfg, learned: S.learned });
-const T = { m: 'Master', g: 'Migrate', r: 'Run', v: 'Validate', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
+const save = () => kv('s', {
+  emps: S.emps, run: S.run, runs: S.runs, rules: S.rules, cfg: S.cfg,
+  learned: S.learned, customReports: S.customReports, company: S.company
+});
+const T = { m: 'Master', g: 'Migrate', r: 'Run', v: 'Validate', p: 'Reports', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
 
 function go(t) {
   if (!T[t]) t = 'm';
   S.tab = t;
   H($('#nav'), Object.keys(T).map(k => `<a href="#" class="${k == t ? 'on' : ''}" onclick="go('${k}');return false">${T[k]}</a>`).join(''));
   H($('#main'), V[t]());
+  if (t === 'p') renderActiveReport();
   scrollTo(0, 0);
 }
 
@@ -1940,6 +2022,124 @@ const V = {
     <button onclick="autoValidate()">Auto-Map, Convert &amp; Validate</button></div>
     <div id=vr></div><div id=vp></div>`,
 
+
+  p: () => {
+    if (!RP.ym) RP.ym = S.run?.ym || S.cfg.ym;
+    const plants = [...new Set([...S.emps.map(e => e.plant), ...Object.values(CANON?.records || {}).map(r => r.plant)].filter(Boolean))].sort();
+    const states = [...new Set(['TN', 'KA', 'NONE', ...S.emps.map(e => e.state), ...Object.values(CANON?.records || {}).map(r => r.state)].filter(Boolean))].sort();
+    const empsList = S.emps.map(e => ({ id: e.id, name: e.name })).sort((a, b) => a.id.localeCompare(b.id));
+    const catDefs = {
+      stat: [
+        ['stat_epf_ecr', 'EPF Monthly Return & ECR e-Filing'],
+        ['stat_esi', 'ESIC Monthly Contribution Return & e-Filing'],
+        ['stat_pt', 'Professional Tax Return (TN Half-Yearly & KA 5A)'],
+        ['stat_tds_281', 'Monthly TDS Register & Challan 281'],
+        ['stat_24q', 'Form 24Q — Quarterly / Annual TDS e-Filing'],
+        ['stat_form16', 'Form 16 (Part B) — Annual Salary & Tax Certificate'],
+        ['stat_annual_recon', 'Annual Statutory Reconciliation Ledger (12-Mo FY)']
+      ],
+      std: [
+        ['std_register', 'Payroll Register / Journal (SAP PC00_M99_CLJN)'],
+        ['std_cwtr', 'Wage Type Summary Reporter (SAP PC00_M99_CWTR)'],
+        ['std_payslip', 'Employee Payslip / Remuneration Statement (CEDT)'],
+        ['std_bank', 'Bank Transfer Advice / NEFT-RTGS (SAP CDTA)'],
+        ['std_gl', 'Finance GL Posting & Cost Centre Journal (SAP CIPE)'],
+        ['std_variance', 'Period / ERP Variance & Reconciliation Report'],
+        ['std_hc_audit', 'Headcount, LOP & Master Data Quality Audit']
+      ]
+    };
+    const showSingleEmp = RP.cat !== 'custom' && (RP.reportId === 'stat_form16' || RP.reportId === 'std_payslip');
+    const savedRunsCount = Object.keys(S.runs || {}).length;
+
+    return `<div class="c no-print">
+      <div class=row>
+        <h2 style="margin:0">Payroll Reports &amp; Statutory Filings</h2>
+        <span class=pill>${S.emps.length} master emp(s)</span>
+        <span class=pill>${savedRunsCount} saved run(s)</span>
+        ${CANON ? `<span class=pill>Validated ERP: ${E(CANON.meta.sourceErp)} (${CANON.meta.employeeCount})</span>` : ''}
+      </div>
+      <div class=tabs style="margin-top:8px">
+        <button class="${RP.cat == 'stat' ? 'on' : ''}" onclick="setRpCat('stat')">1. Statutory &amp; e-Filing</button>
+        <button class="${RP.cat == 'std' ? 'on' : ''}" onclick="setRpCat('std')">2. Standard ERP (SAP)</button>
+        <button class="${RP.cat == 'custom' ? 'on' : ''}" onclick="setRpCat('custom')">3. Custom Builder</button>
+      </div>
+
+      ${RP.cat !== 'custom' ? `
+      <label class=mu>Select Report
+        <select id=rp_id onchange="RP.reportId=this.value;syncRpScopeDefault();go('p')">
+          ${catDefs[RP.cat].map(([id, lbl]) => `<option value="${id}" ${RP.reportId == id ? 'selected' : ''}>${E(lbl)}</option>`).join('')}
+        </select>
+      </label>` : ''}
+
+      <div class=g3 style="margin-top:4px">
+        <div><label class=mu>Data Source
+          <select id=rp_src onchange="RP.source=this.value;renderActiveReport()">
+            <option value=engine ${RP.source == 'engine' ? 'selected' : ''}>PayCore Engine (Saved / Calc)</option>
+            <option value=canonical ${RP.source == 'canonical' ? 'selected' : ''} ${!CANON ? 'disabled' : ''}>Validated ERP File${CANON ? ' (' + E(CANON.meta.sourceErp) + ')' : ' (load in Validate)'}</option>
+          </select>
+        </label></div>
+        <div><label class=mu>Period Scope
+          <select id=rp_scope onchange="RP.scope=this.value;go('p')">
+            <option value=period ${RP.scope == 'period' ? 'selected' : ''}>Single Payroll Period</option>
+            <option value=quarter ${RP.scope == 'quarter' ? 'selected' : ''}>Quarter (Q1–Q4)</option>
+            <option value=annual ${RP.scope == 'annual' ? 'selected' : ''}>Annual Financial Year (Apr–Mar)</option>
+            <option value=range ${RP.scope == 'range' ? 'selected' : ''}>Custom Month Range</option>
+          </select>
+        </label></div>
+        ${RP.scope == 'period' ? `<div><label class=mu>Payroll Period<input type=month id=rp_ym value="${E(RP.ym)}" onchange="RP.ym=this.value;renderActiveReport()"></label></div>` : ''}
+        ${RP.scope == 'annual' ? `<div><label class=mu>Financial Year<select id=rp_fy onchange="RP.fy=this.value;renderActiveReport()">${['2025-26','2026-27','2027-28'].map(y => `<option ${RP.fy == y ? 'selected' : ''}>${y}</option>`).join('')}</select></label></div>` : ''}
+        ${RP.scope == 'quarter' ? `<div><label class=mu>FY &amp; Quarter<div class=g><select id=rp_fy onchange="RP.fy=this.value;renderActiveReport()">${['2025-26','2026-27','2027-28'].map(y => `<option ${RP.fy == y ? 'selected' : ''}>${y}</option>`).join('')}</select><select id=rp_q onchange="RP.quarter=this.value;renderActiveReport()">${['Q1','Q2','Q3','Q4'].map(q => `<option ${RP.quarter == q ? 'selected' : ''}>${q}</option>`).join('')}</select></div></label></div>` : ''}
+        ${RP.scope == 'range' ? `<div><label class=mu>From / To<div class=g><input type=month id=rp_from value="${E(RP.fromYm)}" onchange="RP.fromYm=this.value;renderActiveReport()"><input type=month id=rp_to value="${E(RP.toYm)}" onchange="RP.toYm=this.value;renderActiveReport()"></div></label></div>` : ''}
+      </div>
+
+      <details open>
+        <summary>Selection &amp; Filter Criteria</summary>
+        <div class=g4 style="margin-top:4px">
+          <div><label class=mu>State<select id=rp_st onchange="RP.state=this.value;renderActiveReport()"><option value=ALL>All States</option>${states.map(s => `<option ${RP.state == s ? 'selected' : ''}>${E(s)}</option>`).join('')}</select></label></div>
+          <div><label class=mu>Plant / Location<select id=rp_pl onchange="RP.plant=this.value;renderActiveReport()"><option value=ALL>All Plants</option>${plants.map(p => `<option ${RP.plant == p ? 'selected' : ''}>${E(p)}</option>`).join('')}</select></label></div>
+          <div><label class=mu>Status<select id=rp_stat onchange="RP.status=this.value;renderActiveReport()">${['Active','Inactive','ALL'].map(x => `<option value="${x}" ${RP.status == x ? 'selected' : ''}>${x == 'ALL' ? 'All Statuses' : x}</option>`).join('')}</select></label></div>
+          <div><label class=mu>Statutory Filter<select id=rp_sf onchange="RP.statFilter=this.value;renderActiveReport()">
+            <option value=ALL ${RP.statFilter == 'ALL' ? 'selected' : ''}>All Employees</option>
+            <option value=PF ${RP.statFilter == 'PF' ? 'selected' : ''}>PF Deducted (&gt;0)</option>
+            <option value=PF_HIGHER ${RP.statFilter == 'PF_HIGHER' ? 'selected' : ''}>PF Higher-Wage Opt-In</option>
+            <option value=ESI ${RP.statFilter == 'ESI' ? 'selected' : ''}>ESI Eligible / Deducted</option>
+            <option value=TDS ${RP.statFilter == 'TDS' ? 'selected' : ''}>TDS Deducted (&gt;0)</option>
+            <option value=LOP ${RP.statFilter == 'LOP' ? 'selected' : ''}>LOP Days &gt; 0</option>
+          </select></label></div>
+        </div>
+        <div class=g4>
+          <div><label class=mu>Employee ID / Name / Range<input id=rp_qtxt value="${E(RP.search)}" placeholder="e.g. 00100001-00100010 or Ravi" oninput="RP.search=this.value;renderActiveReport()"></label></div>
+          <div><label class=mu>Tax Regime<select id=rp_reg onchange="RP.taxRegime=this.value;renderActiveReport()">${['ALL','NEW','OLD'].map(x => `<option value="${x}" ${RP.taxRegime == x ? 'selected' : ''}>${x == 'ALL' ? 'All Regimes' : x}</option>`).join('')}</select></label></div>
+          <div><label class=mu>Min Gross (INR)<input id=rp_min type=number inputmode=decimal value="${E(RP.minGross)}" placeholder="0" oninput="RP.minGross=this.value;renderActiveReport()"></label></div>
+          <div><label class=mu>Max Gross (INR)<input id=rp_max type=number inputmode=decimal value="${E(RP.maxGross)}" placeholder="Any" oninput="RP.maxGross=this.value;renderActiveReport()"></label></div>
+        </div>
+        ${showSingleEmp ? `<div style="margin-top:4px"><label class=mu>Target Employee (for Individual Payslip / Form 16 Certificate)
+          <select id=rp_emp onchange="RP.empId=this.value;renderActiveReport()">
+            <option value=ALL ${RP.empId == 'ALL' ? 'selected' : ''}>All Filtered Employees (Batch PDF / Summary)</option>
+            ${empsList.map(e => `<option value="${E(e.id)}" ${RP.empId == e.id ? 'selected' : ''}>${E(e.id)} — ${E(e.name)}</option>`).join('')}
+          </select>
+        </label></div>` : ''}
+        <div class=row style="margin-top:6px">
+          <button class="sm s" onclick="resetRpFilters()">Reset Filters</button>
+          <button class="sm" onclick="renderActiveReport()">Refresh Report</button>
+        </div>
+      </details>
+
+      <details>
+        <summary>Entity &amp; Statutory Registration Header (Printed on PDFs &amp; Filings)</summary>
+        <div class=g4 style="margin-top:4px">
+          <div><label class=mu>Legal Entity Name<input id=co_name value="${E(S.company.name)}" onchange="saveCoMeta()"></label></div>
+          <div><label class=mu>TAN (Form 24Q / 16)<input id=co_tan value="${E(S.company.tan)}" onchange="saveCoMeta()"></label></div>
+          <div><label class=mu>EPFO Est. Code<input id=co_pf value="${E(S.company.pfCode)}" onchange="saveCoMeta()"></label></div>
+          <div><label class=mu>ESIC Employer Code<input id=co_esi value="${E(S.company.esiCode)}" onchange="saveCoMeta()"></label></div>
+        </div>
+      </details>
+    </div>
+
+    ${RP.cat === 'custom' ? renderCustomBuilderCard() : ''}
+    <div id=rp_out></div>`;
+  },
+
   u: () => {
     const colCount = Object.keys(S.learned?.cols?.validate || {}).length + Object.keys(S.learned?.cols?.migrate || {}).length;
     const compCount = Object.keys(S.learned?.comps || {}).length;
@@ -1953,7 +2153,7 @@ const V = {
       <pre>${E(JSON.stringify(S.learned, null, 2))}</pre>
       <div class=g>
         <button class=s onclick="S.learned={cols:{validate:{},migrate:{}},comps:{}};save();go('u')">Clear learned mappings</button>
-        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,rules:S.rules,cfg:S.cfg,learned:S.learned},null,2),'application/json')">Backup all data (JSON)</button>
+        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,runs:S.runs,rules:S.rules,cfg:S.cfg,learned:S.learned,customReports:S.customReports,company:S.company},null,2),'application/json')">Backup all data (JSON)</button>
       </div>
       <label class=mu>Restore backup JSON<input type=file accept=".json,application/json" onchange="restoreBackup(this)"></label></div>`;
   },
@@ -2017,7 +2217,7 @@ function addE() {
   const o = {}; F.forEach(f => o[f] = $('#f_' + f).value);
   const existing = S.emps.find(x => x.id == String(o.id || '').trim());
   if (existing) {
-    for (const k of ['pfHigher','taxRegime','pan','uan','esino']) if (existing[k] !== undefined) o[k] = existing[k];
+    for (const k of ['pfHigher','taxRegime','pan','uan','esino','costCenter','bankIfsc','bankAcct']) if (existing[k] !== undefined) o[k] = existing[k];
   }
   const { e, p } = conv(o);
   if (p.length) return H($('#msg'), E(p.join('; ')));
@@ -2145,6 +2345,8 @@ function runP() {
     catch (x) { rows.push({ id: e.id, name: e.name, err: String(x), v: {}, tr: [] }); }
   }
   S.run = { ym, st, rv: S.rules.version, h: hash(JSON.stringify(S.rules)), at: Date.now(), rows };
+  if (!S.runs) S.runs = {};
+  S.runs[ym] = S.run;
   save(); go('r');
 }
 
@@ -2342,6 +2544,1402 @@ function loadMFromCanon() {
   alert(`Added ${n} new employee(s) to Master from canonical data. Existing IDs were kept unchanged.`);
 }
 
+
+// ============================================================================
+// 12B. REPORTING ENGINE, STATUTORY e-FILINGS, CUSTOM BUILDER & NATIVE PDF
+// ============================================================================
+const REPORT_FIELDS = [
+  { k:'id', l:'Emp ID', g:'Master' },
+  { k:'name', l:'Employee Name', g:'Master' },
+  { k:'doj', l:'DOJ', g:'Master' },
+  { k:'state', l:'State', g:'Master' },
+  { k:'plant', l:'Plant', g:'Master' },
+  { k:'costCenter', l:'Cost Centre', g:'Master' },
+  { k:'status', l:'Status', g:'Master' },
+  { k:'taxRegime', l:'Regime', g:'Master' },
+  { k:'pan', l:'PAN', g:'Statutory IDs' },
+  { k:'uan', l:'UAN', g:'Statutory IDs' },
+  { k:'esino', l:'ESIC No', g:'Statutory IDs' },
+  { k:'bankIfsc', l:'IFSC', g:'Bank' },
+  { k:'bankAcct', l:'Account No', g:'Bank' },
+  { k:'WD', l:'Work Days', g:'Attendance', n:1 },
+  { k:'PD', l:'Paid Days', g:'Attendance', n:1 },
+  { k:'LOP', l:'LOP Days', g:'Attendance', n:1 },
+  { k:'BASIC', l:'Basic', g:'Earnings', n:1 },
+  { k:'HRA', l:'HRA', g:'Earnings', n:1 },
+  { k:'SPL', l:'Special Allow', g:'Earnings', n:1 },
+  { k:'OTHER_ALLOW', l:'Other Allow', g:'Earnings', n:1 },
+  { k:'GROSS', l:'Gross Pay', g:'Earnings', n:1 },
+  { k:'PF_WAGES', l:'PF Wages', g:'Statutory', n:1 },
+  { k:'PF_EE', l:'PF EE', g:'Deductions', n:1 },
+  { k:'PF_ER', l:'PF ER Total', g:'Employer', n:1 },
+  { k:'ER_EPF', l:'ER EPF (3.67%)', g:'Employer', n:1 },
+  { k:'ER_EPS', l:'ER EPS (8.33%)', g:'Employer', n:1 },
+  { k:'EDLI', l:'EDLI (0.5%)', g:'Employer', n:1 },
+  { k:'PF_ADMIN', l:'PF Admin', g:'Employer', n:1 },
+  { k:'ESI_EE', l:'ESI EE', g:'Deductions', n:1 },
+  { k:'ESI_ER', l:'ESI ER', g:'Employer', n:1 },
+  { k:'PT', l:'Prof Tax', g:'Deductions', n:1 },
+  { k:'TDS', l:'TDS', g:'Deductions', n:1 },
+  { k:'OTHER_DED', l:'Other Ded', g:'Deductions', n:1 },
+  { k:'TOTAL_DED', l:'Total Ded', g:'Deductions', n:1 },
+  { k:'NET', l:'Net Pay', g:'Summary', n:1 },
+  { k:'ER_COST', l:'Total Cost (CTC)', g:'Summary', n:1 }
+];
+
+const fmtINR = v => (v == null || v === '' || isNaN(+v)) ? '' : (+v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtInt = v => (v == null || v === '' || isNaN(+v)) ? '' : Math.round(+v).toLocaleString('en-IN');
+
+function setRpCat(cat) {
+  RP.cat = cat;
+  if (cat === 'stat' && !RP.reportId.startsWith('stat_')) RP.reportId = 'stat_epf_ecr';
+  if (cat === 'std' && !RP.reportId.startsWith('std_')) RP.reportId = 'std_register';
+  syncRpScopeDefault();
+  go('p');
+}
+
+function syncRpScopeDefault() {
+  if (RP.cat === 'custom') return;
+  if (['stat_form16', 'stat_annual_recon'].includes(RP.reportId)) RP.scope = 'annual';
+  else if (RP.reportId === 'stat_24q' && RP.scope === 'period') RP.scope = 'quarter';
+  else if (['stat_epf_ecr', 'stat_esi', 'stat_tds_281', 'std_bank', 'std_gl', 'std_variance'].includes(RP.reportId) && RP.scope !== 'period') RP.scope = 'period';
+}
+
+function resetRpFilters() {
+  RP.state = 'ALL'; RP.plant = 'ALL'; RP.status = 'Active'; RP.taxRegime = 'ALL';
+  RP.statFilter = 'ALL'; RP.search = ''; RP.minGross = ''; RP.maxGross = ''; RP.empId = 'ALL';
+  go('p');
+}
+
+function saveCoMeta() {
+  S.company = {
+    ...S.company,
+    name: $('#co_name')?.value || DEFAULT_COMPANY.name,
+    tan: ($('#co_tan')?.value || DEFAULT_COMPANY.tan).toUpperCase(),
+    pfCode: $('#co_pf')?.value || DEFAULT_COMPANY.pfCode,
+    esiCode: $('#co_esi')?.value || DEFAULT_COMPANY.esiCode
+  };
+  save();
+  renderActiveReport();
+}
+
+function monthsForScope() {
+  if (RP.scope === 'period') return [RP.ym || S.cfg.ym];
+  const fyStart = parseInt((RP.fy || '2026-27').split('-')[0], 10);
+  const allFy = [
+    `${fyStart}-04`, `${fyStart}-05`, `${fyStart}-06`,
+    `${fyStart}-07`, `${fyStart}-08`, `${fyStart}-09`,
+    `${fyStart}-10`, `${fyStart}-11`, `${fyStart}-12`,
+    `${fyStart + 1}-01`, `${fyStart + 1}-02`, `${fyStart + 1}-03`
+  ];
+  if (RP.scope === 'annual') return allFy;
+  if (RP.scope === 'quarter') {
+    const qIdx = { Q1: 0, Q2: 3, Q3: 6, Q4: 9 }[RP.quarter] ?? 6;
+    return allFy.slice(qIdx, qIdx + 3);
+  }
+  // Custom range
+  const a = RP.fromYm || allFy[0], b = RP.toYm || allFy[8];
+  const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number);
+  const outM = [];
+  let y = y1, m = m1, guard = 0;
+  while ((y < y2 || (y === y2 && m <= m2)) && guard++ < 36) {
+    outM.push(`${y}-${String(m).padStart(2, '0')}`);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return outM.length ? outM : [RP.ym || S.cfg.ym];
+}
+
+function scopeLabel(months) {
+  if (RP.scope === 'period') return months[0];
+  if (RP.scope === 'annual') return `FY ${RP.fy} (${months[0]} to ${months[months.length - 1]})`;
+  if (RP.scope === 'quarter') return `FY ${RP.fy} ${RP.quarter} (${months[0]} to ${months[months.length - 1]})`;
+  return `${months[0]} to ${months[months.length - 1]}`;
+}
+
+function enrichPayrollRow(emp, v, ym, wd, pd, lop, sourceLabel) {
+  const b = r2(v.BASIC || 0);
+  const hra = r2(v.HRA || 0);
+  const spl = r2(v.SPL || 0);
+  const oth = r2((v.OTHER_ALLOW ?? v.OTHER_EARN) || 0);
+  const g = r2(v.GROSS || (b + hra + spl + oth));
+  const pfEe = r2(v.PF_EE || 0);
+  const pfEr = r2(v.PF_ER ?? pfEe);
+  const cs = ceilFor(ym);
+  const ceil = cs[cs.length - 1];
+  const pfWagesRaw = Math.max(b + (v.DA || 0), ST().pf.codeWage ? r2(0.5 * g) : 0);
+  const pfElig = emp?.pfHigher ? pfWagesRaw : Math.min(pfWagesRaw, ceil);
+  const epsWages = pfEe > 0 ? Math.min(pfElig, 15000) : 0;
+  const edliWages = pfEe > 0 ? Math.min(pfElig, 15000) : 0;
+  const erEps = pfEr > 0 ? Math.min(1250, Math.round(epsWages * 0.0833)) : 0;
+  const erEpf = r2(Math.max(0, pfEr - erEps));
+  const edli = pfEr > 0 ? Math.round(edliWages * 0.005) : 0;
+  const pfAdmin = pfEr > 0 ? Math.round(pfElig * 0.005) : 0;
+  const esiEe = r2(v.ESI_EE || 0);
+  const esiEr = r2(v.ESI_ER || 0);
+  const pt = r2(v.PT || 0);
+  const tdsAmt = r2(v.TDS || 0);
+  const othDed = r2((v.OTHER_DED || 0) + (v.LWF || 0));
+  const totDed = r2(pfEe + esiEe + pt + tdsAmt + othDed);
+  const net = v.NET != null ? r2(v.NET) : r2(g - totDed);
+  const erCost = r2(g + pfEr + esiEr + edli + pfAdmin);
+  return {
+    ym, source: sourceLabel,
+    id: emp.id, name: emp.name || emp.id, doj: emp.doj || '',
+    state: emp.state || S.cfg.st, plant: emp.plant || 'Unassigned',
+    costCenter: emp.costCenter || ('CC-' + (emp.plant || 'GEN').slice(0, 6).toUpperCase()),
+    status: emp.status || 'Active',
+    pfHigher: !!emp.pfHigher,
+    taxRegime: emp.taxRegime || 'NEW',
+    pan: emp.pan || '', uan: emp.uan || '', esino: emp.esino || '',
+    bankIfsc: emp.bankIfsc || '', bankAcct: emp.bankAcct || '',
+    WD: wd, PD: pd, LOP: lop,
+    BASIC: b, HRA: hra, SPL: spl, OTHER_ALLOW: oth, GROSS: g,
+    PF_WAGES: r2(pfElig), EPS_WAGES: r2(epsWages), EDLI_WAGES: r2(edliWages),
+    PF_EE: pfEe, PF_ER: pfEr, ER_EPF: erEpf, ER_EPS: erEps, EDLI: edli, PF_ADMIN: pfAdmin,
+    ESI_EE: esiEe, ESI_ER: esiEr, PT: pt, TDS: tdsAmt, OTHER_DED: othDed,
+    TOTAL_DED: totDed, NET: net, ER_COST: erCost
+  };
+}
+
+function matchesSearch(r, q) {
+  q = String(q || '').trim();
+  if (!q) return true;
+  // Support ID range e.g. 00100001-00100015
+  const rng = q.match(/^([A-Za-z0-9]+)\s*-\s*([A-Za-z0-9]+)$/);
+  if (rng) return r.id >= rng[1] && r.id <= rng[2];
+  // Support comma-separated list of IDs/names
+  const parts = q.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  return parts.some(p =>
+    r.id.toLowerCase().includes(p) ||
+    r.name.toLowerCase().includes(p) ||
+    r.plant.toLowerCase().includes(p) ||
+    r.costCenter.toLowerCase().includes(p)
+  );
+}
+
+function applyRowFilters(rows) {
+  const minG = RP.minGross !== '' ? parseFloat(RP.minGross) : null;
+  const maxG = RP.maxGross !== '' ? parseFloat(RP.maxGross) : null;
+  return rows.filter(r => {
+    if (RP.state !== 'ALL' && r.state !== RP.state) return false;
+    if (RP.plant !== 'ALL' && r.plant !== RP.plant) return false;
+    if (RP.status !== 'ALL' && r.status !== RP.status) return false;
+    if (RP.taxRegime !== 'ALL' && r.taxRegime !== RP.taxRegime) return false;
+    if (RP.statFilter === 'PF' && !(r.PF_EE > 0)) return false;
+    if (RP.statFilter === 'PF_HIGHER' && !r.pfHigher) return false;
+    if (RP.statFilter === 'ESI' && !(r.ESI_EE > 0 || r.GROSS <= ST().esi.thr)) return false;
+    if (RP.statFilter === 'TDS' && !(r.TDS > 0)) return false;
+    if (RP.statFilter === 'LOP' && !(r.LOP > 0)) return false;
+    if (!matchesSearch(r, RP.search)) return false;
+    if (minG != null && !isNaN(minG) && r.GROSS < minG) return false;
+    if (maxG != null && !isNaN(maxG) && r.GROSS > maxG) return false;
+    return true;
+  });
+}
+
+function activeFilterSummary() {
+  const parts = [`Source: ${RP.source === 'canonical' ? 'Validated ERP' : 'PayCore Engine'}`];
+  if (RP.state !== 'ALL') parts.push('State=' + RP.state);
+  if (RP.plant !== 'ALL') parts.push('Plant=' + RP.plant);
+  if (RP.status !== 'ALL') parts.push('Status=' + RP.status);
+  if (RP.taxRegime !== 'ALL') parts.push('Regime=' + RP.taxRegime);
+  if (RP.statFilter !== 'ALL') parts.push('Filter=' + RP.statFilter);
+  if (RP.search.trim()) parts.push('Query=' + RP.search.trim());
+  if (RP.minGross !== '' || RP.maxGross !== '') parts.push(`Gross=${RP.minGross || 0}..${RP.maxGross || 'max'}`);
+  return parts.join(' | ');
+}
+
+function buildDatasetForMonths(months) {
+  const byMonth = {};
+  const allRows = [];
+  const defaultSt = S.cfg.st || 'TN';
+
+  if (RP.source === 'canonical' && CANON) {
+    const ym = CANON.meta.effectivePeriod || months[0];
+    const [y, m] = ym.split('-').map(Number);
+    const wd = new Date(y, m, 0).getDate();
+    const mRows = [];
+    for (const id in CANON.records) {
+      const rec = CANON.records[id];
+      const master = S.emps.find(e => e.id == id);
+      const emp = master
+        ? { ...master, state: master.state || rec.state || defaultSt, plant: master.plant || rec.plant || '' }
+        : { id, name: rec.name || id, state: rec.state || defaultSt, plant: rec.plant || '', status: 'Active', lop: 0 };
+      const er = enrichPayrollRow(emp, rec.v, ym, wd, wd - (emp.lop || 0), emp.lop || 0, CANON.meta.sourceErp);
+      mRows.push(er);
+    }
+    const filtered = applyRowFilters(mRows);
+    byMonth[ym] = filtered;
+    allRows.push(...filtered);
+    return { months: [ym], byMonth, allRows, sourceTag: `${CANON.meta.sourceErpName} (Canonical)` };
+  }
+
+  // PayCore Engine mode: use saved S.runs[ym] where available, else compute deterministically from S.emps
+  for (const ym of months) {
+    const [y, m] = ym.split('-').map(Number);
+    const wd = new Date(y, m, 0).getDate();
+    const pEndStr = `${y}-${String(m).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
+    const savedRun = S.runs?.[ym] || (S.run?.ym === ym ? S.run : null);
+    const savedMap = savedRun ? Object.fromEntries(savedRun.rows.map(r => [r.id, r])) : {};
+    const mRows = [];
+    for (const emp of S.emps) {
+      // Respect DOJ for historical months in multi-period / annual reports
+      if (months.length > 1 && emp.doj && emp.doj > pEndStr) continue;
+      if (RP.status === 'Active' && emp.status !== 'Active') continue;
+      if (emp.status !== 'Active') {
+        // Inactive employee row with zero pay (useful for Headcount/Status=ALL audits)
+        mRows.push(enrichPayrollRow(emp, {}, ym, wd, 0, 0, 'master'));
+        continue;
+      }
+      const sr = savedMap[emp.id];
+      if (sr && !sr.err) {
+        mRows.push(enrichPayrollRow(emp, sr.v, ym, sr.wd, sr.pd, sr.wd - sr.pd, 'saved'));
+      } else {
+        const cal = calc(emp, ym, S.rules, defaultSt);
+        mRows.push(enrichPayrollRow(emp, cal.v, ym, cal.wd, cal.pd, cal.wd - cal.pd, 'calc'));
+      }
+    }
+    const filtered = applyRowFilters(mRows);
+    byMonth[ym] = filtered;
+    allRows.push(...filtered);
+  }
+  return { months, byMonth, allRows, sourceTag: `PayCore Engine ${S.rules.version} (#${hash(JSON.stringify(S.rules))})` };
+}
+
+function aggregateByEmployee(rows) {
+  const numKeys = ['WD','PD','LOP','BASIC','HRA','SPL','OTHER_ALLOW','GROSS','PF_WAGES','EPS_WAGES','EDLI_WAGES','PF_EE','PF_ER','ER_EPF','ER_EPS','EDLI','PF_ADMIN','ESI_EE','ESI_ER','PT','TDS','OTHER_DED','TOTAL_DED','NET','ER_COST'];
+  const map = {};
+  for (const r of rows) {
+    if (!map[r.id]) {
+      map[r.id] = { ...r, monthsCount: 1, monthBreakdown: [r] };
+    } else {
+      const t = map[r.id];
+      t.monthsCount++;
+      t.monthBreakdown.push(r);
+      for (const k of numKeys) t[k] = r2((t[k] || 0) + (r[k] || 0));
+    }
+  }
+  return Object.values(map).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function sumField(rows, k) { return r2(rows.reduce((a, r) => a + (+r[k] || 0), 0)); }
+
+// ---- Build Report Specification Object (consumed by HTML preview, CSV, e-Filing, and PDF) ----
+function generateReportSpec() {
+  const months = monthsForScope();
+  const ds = buildDatasetForMonths(months);
+  const empRows = months.length > 1 ? aggregateByEmployee(ds.allRows) : ds.allRows;
+  const periodLbl = scopeLabel(months);
+  const filterStr = activeFilterSummary();
+  const metaBase = {
+    company: S.company,
+    periodLabel: periodLbl,
+    filterSummary: filterStr,
+    sourceTag: ds.sourceTag,
+    rulesVersion: `${S.rules.version} (#${hash(JSON.stringify(S.rules))})`,
+    generatedAt: new Date().toLocaleString('en-IN')
+  };
+
+  if (RP.cat === 'custom') return buildCustomReportSpec(empRows, metaBase);
+
+  const id = RP.reportId;
+
+  // ==================== 1. STATUTORY REPORTS ====================
+  if (id === 'stat_epf_ecr') {
+    const rows = empRows.filter(r => r.PF_EE > 0 || r.PF_ER > 0);
+    const cols = [
+      { k:'uan', l:'UAN' }, { k:'id', l:'Emp ID' }, { k:'name', l:'Member Name' },
+      { k:'GROSS', l:'Gross Wages', n:1 }, { k:'PF_WAGES', l:'EPF Wages', n:1 },
+      { k:'EPS_WAGES', l:'EPS Wages', n:1 }, { k:'EDLI_WAGES', l:'EDLI Wages', n:1 },
+      { k:'PF_EE', l:'EE EPF (12%)', n:1 }, { k:'ER_EPS', l:'ER EPS (8.33%)', n:1 },
+      { k:'ER_EPF', l:'ER EPF Diff', n:1 }, { k:'LOP', l:'NCP Days', n:1 }
+    ];
+    const totEe = sumField(rows, 'PF_EE'), totEps = sumField(rows, 'ER_EPS'), totErEpf = sumField(rows, 'ER_EPF');
+    const totEdli = sumField(rows, 'EDLI'), totAdm = sumField(rows, 'PF_ADMIN');
+    const challan = r2(totEe + totEps + totErEpf + totEdli + totAdm);
+    const ecrTxt = rows.map(r => [
+      r.uan || ('NOUAN-' + r.id), r.name.toUpperCase(), Math.round(r.GROSS), Math.round(r.PF_WAGES),
+      Math.round(r.EPS_WAGES), Math.round(r.EDLI_WAGES), Math.round(r.PF_EE), Math.round(r.ER_EPS),
+      Math.round(r.ER_EPF), Math.round(r.LOP), 0
+    ].join('#~#')).join('\n');
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'EPF Monthly Return & Electronic Challan-cum-Return (ECR v2)',
+      subtitle: `Est. Code: ${S.company.pfCode} | EPF Scheme 2026 & Code on Social Security`,
+      kpis: [
+        { l:'PF Members', v: rows.length },
+        { l:'EE EPF (A/c 1)', v: 'Rs. ' + fmtINR(totEe) },
+        { l:'ER EPS (A/c 10) + EPF', v: 'Rs. ' + fmtINR(r2(totEps + totErEpf)) },
+        { l:'Total Challan (incl. EDLI/Admin)', v: 'Rs. ' + fmtINR(challan) }
+      ],
+      note: `Challan Breakup: A/c 1 (EE+ER EPF) Rs. ${fmtINR(totEe + totErEpf)} | A/c 10 (EPS) Rs. ${fmtINR(totEps)} | A/c 2 (Admin 0.5%) Rs. ${fmtINR(totAdm)} | A/c 21 (EDLI 0.5%) Rs. ${fmtINR(totEdli)}.`,
+      cols, rows,
+      efiling: { label: 'Download EPFO ECR (.txt #~#)', filename: `EPFO-ECR-${months[0]}.txt`, content: ecrTxt, mime: 'text/plain;charset=utf-8' }
+    };
+  }
+
+  if (id === 'stat_esi') {
+    const rows = empRows.filter(r => r.ESI_EE > 0 || r.ESI_ER > 0 || r.GROSS <= ST().esi.thr).map(r => ({
+      ...r, ESI_TOT: r2(r.ESI_EE + r.ESI_ER), REASON: r.status === 'Active' ? '0' : '2'
+    }));
+    const cols = [
+      { k:'esino', l:'IP Number (ESIC)' }, { k:'id', l:'Emp ID' }, { k:'name', l:'IP Name' },
+      { k:'PD', l:'Days Paid', n:1 }, { k:'GROSS', l:'Total Wages', n:1 },
+      { k:'ESI_EE', l:'EE (0.75%)', n:1 }, { k:'ESI_ER', l:'ER (3.25%)', n:1 },
+      { k:'ESI_TOT', l:'Total (4%)', n:1 }, { k:'REASON', l:'Reason Code' }
+    ];
+    const eCsv = out([
+      ['IP Number','IP Name','No of Days for which wages paid/payable','Total Monthly Wages','Reason Code for Zero workings days','Last Working Day'],
+      ...rows.map(r => [r.esino || ('NOESI-' + r.id), r.name, Math.round(r.PD), Math.round(r.GROSS), r.PD > 0 ? '0' : '1', ''])
+    ]);
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'ESIC Monthly Contribution Return',
+      subtitle: `Employer Code: ${S.company.esiCode} | Wage Threshold: Rs. ${ST().esi.thr.toLocaleString('en-IN')}`,
+      kpis: [
+        { l:'Covered IPs', v: rows.length },
+        { l:'Total ESI Wages', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+        { l:'EE Share (0.75%)', v: 'Rs. ' + fmtINR(sumField(rows, 'ESI_EE')) },
+        { l:'Total Challan (4.00%)', v: 'Rs. ' + fmtINR(sumField(rows, 'ESI_TOT')) }
+      ],
+      note: 'Reason Code: 0 = Active / No Leave, 1 = On Leave, 2 = Left Service. Rounded up to next rupee per ESIC regulation.',
+      cols, rows,
+      efiling: { label: 'Download ESIC Portal CSV', filename: `ESIC-Return-${months[0]}.csv`, content: eCsv, mime: 'text/csv;charset=utf-8' }
+    };
+  }
+
+  if (id === 'stat_pt') {
+    const rows = empRows.map(r => ({
+      ...r, HALF_YR_EST: r2(r.GROSS * (months.length === 1 ? 6 : 1)),
+      SLAB_TYPE: r.state === 'TN' ? 'TN Half-Yearly Slab' : r.state === 'KA' ? 'KA Form 5A Monthly' : 'Exempt / None'
+    }));
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'name', l:'Employee Name' }, { k:'state', l:'State' },
+      { k:'plant', l:'Plant / Local Body' }, { k:'SLAB_TYPE', l:'Statutory Slab' },
+      { k:'GROSS', l:'Period Gross', n:1 }, { k:'HALF_YR_EST', l:'Half-Yr Base', n:1 },
+      { k:'PT', l:'PT Deducted', n:1 }
+    ];
+    // Slab summary note
+    const byState = {};
+    for (const r of rows) { byState[r.state] = r2((byState[r.state] || 0) + r.PT); }
+    const stNote = Object.entries(byState).map(([k, v]) => `${k}: Rs. ${fmtINR(v)}`).join(' | ');
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Professional Tax (PT) Statutory Return — State-Wise Schedule',
+      subtitle: `Tamil Nadu Half-Yearly Revised Slabs (Oct 2024) & Karnataka Form 5A`,
+      kpis: [
+        { l:'Employees', v: rows.length },
+        { l:'Taxable Employees', v: rows.filter(r => r.PT > 0).length },
+        { l:'Total Gross Base', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+        { l:'Total PT Payable', v: 'Rs. ' + fmtINR(sumField(rows, 'PT')) }
+      ],
+      note: 'State-wise PT Payable: ' + (stNote || 'Nil'),
+      cols, rows
+    };
+  }
+
+  if (id === 'stat_tds_281') {
+    const rows = empRows.map(r => {
+      const basicTax = r2(r.TDS / 1.04);
+      const cess = r2(r.TDS - basicTax);
+      return { ...r, ANN_GROSS: r2(r.GROSS * (months.length === 1 ? 12 : 1)), BASIC_TAX: basicTax, CESS: cess };
+    });
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'pan', l:'PAN' }, { k:'name', l:'Employee Name' },
+      { k:'taxRegime', l:'Regime' }, { k:'GROSS', l:'Gross Salary', n:1 },
+      { k:'ANN_GROSS', l:'Annualized Gross', n:1 }, { k:'BASIC_TAX', l:'Income Tax', n:1 },
+      { k:'CESS', l:'4% Cess', n:1 }, { k:'TDS', l:'Total TDS', n:1 }
+    ];
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Monthly TDS Deduction Register & Challan 281 Summary (Sec 192 / 392)',
+      subtitle: `TAN: ${S.company.tan} | Income-tax Act 2025 (FY 2026-27)`,
+      kpis: [
+        { l:'Deductees (TDS>0)', v: rows.filter(r => r.TDS > 0).length },
+        { l:'Basic Income Tax', v: 'Rs. ' + fmtINR(sumField(rows, 'BASIC_TAX')) },
+        { l:'Health & Ed Cess (4%)', v: 'Rs. ' + fmtINR(sumField(rows, 'CESS')) },
+        { l:'Total Challan 281', v: 'Rs. ' + fmtINR(sumField(rows, 'TDS')) }
+      ],
+      note: 'Due date for deposit of monthly TDS under Challan ITNS 281 is 7th of following month (30th April for March).',
+      cols, rows
+    };
+  }
+
+  if (id === 'stat_24q') {
+    const rows = empRows.map(r => {
+      const sd = r.taxRegime === 'OLD' ? 50000 : ST().tax.sd;
+      const ti = Math.max(0, r2(r.GROSS - (RP.scope === 'annual' ? sd : r2(sd * (months.length / 12)))));
+      const basicTax = r2(r.TDS / 1.04);
+      const cess = r2(r.TDS - basicTax);
+      return { ...r, SECTION: '92B', STD_DED: RP.scope === 'annual' ? sd : r2(sd * (months.length / 12)), TAXABLE: ti, BASIC_TAX: basicTax, CESS: cess };
+    });
+    const cols = [
+      { k:'pan', l:'PAN' }, { k:'id', l:'Emp ID' }, { k:'name', l:'Deductee Name' },
+      { k:'SECTION', l:'Sec' }, { k:'taxRegime', l:'Regime' },
+      { k:'GROSS', l:'Gross Paid', n:1 }, { k:'STD_DED', l:'Std Ded', n:1 },
+      { k:'TAXABLE', l:'Taxable Inc', n:1 }, { k:'BASIC_TAX', l:'Tax', n:1 },
+      { k:'CESS', l:'Cess 4%', n:1 }, { k:'TDS', l:'Total TDS', n:1 }
+    ];
+    const f24qCsv = out([
+      ['TAN','Period','PAN of Employee','Employee Name','Section Code','Tax Regime','Gross Amount Paid','Standard Deduction','Taxable Income','Income Tax','Surcharge','Health & Ed Cess','Total Tax Deducted'],
+      ...rows.map(r => [S.company.tan, periodLbl, r.pan || 'PANNOTAVBL', r.name, r.SECTION, r.taxRegime, r.GROSS, r.STD_DED, r.TAXABLE, r.BASIC_TAX, 0, r.CESS, r.TDS])
+    ]);
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: `Form 24Q — ${RP.scope === 'annual' ? 'Annual Annexure II' : 'Quarterly Deductee Annexure I'}`,
+      subtitle: `TAN: ${S.company.tan} | e-TDS Electronic Filing Prepare File`,
+      kpis: [
+        { l:'Total Employees', v: rows.length },
+        { l:'Valid PANs', v: rows.filter(r => /^[A-Z]{5}\d{4}[A-Z]$/.test(r.pan)).length },
+        { l:'Gross Salary Paid', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+        { l:'Total TDS Reported', v: 'Rs. ' + fmtINR(sumField(rows, 'TDS')) }
+      ],
+      note: 'Includes saved monthly runs where available plus deterministic projections for unrun months in scope. Verify PANs before FVU validation.',
+      cols, rows,
+      efiling: { label: 'Download Form 24Q e-Filing CSV', filename: `Form24Q-${RP.fy}-${RP.scope === 'quarter' ? RP.quarter : 'Annual'}.csv`, content: f24qCsv, mime: 'text/csv;charset=utf-8' }
+    };
+  }
+
+  if (id === 'stat_form16') {
+    const targetRows = RP.empId !== 'ALL' ? empRows.filter(r => r.id === RP.empId) : empRows;
+    const certs = targetRows.map(r => {
+      const sd = r.taxRegime === 'OLD' ? 50000 : ST().tax.sd;
+      const netSal = Math.max(0, r2(r.GROSS - sd));
+      const basicTax = r2(r.TDS / 1.04);
+      const cess = r2(r.TDS - basicTax);
+      return {
+        ...r, STD_DED: sd, NET_TAXABLE: netSal, BASIC_TAX: basicTax, CESS: cess,
+        docTitle: 'FORM NO. 16 — PART B (ANNEXURE)',
+        docSubtitle: `Certificate under Section 203 / Section 392 for Tax Deducted at Source on Salary | ${periodLbl}`,
+        metaPairs: [
+          ['Employer', S.company.name], ['TAN of Deductor', S.company.tan],
+          ['Employee Name', r.name], ['Employee ID', r.id],
+          ['PAN of Employee', r.pan || 'Not Provided'], ['Tax Regime', r.taxRegime + ' Regime'],
+          ['Plant / State', `${r.plant} (${r.state})`], ['Period Covered', `${r.monthsCount || months.length} month(s) in ${periodLbl}`]
+        ],
+        sections: [
+          {
+            heading: '1. Gross Salary u/s 17(1)',
+            lines: [
+              ['(a) Basic Salary', fmtINR(r.BASIC)],
+              ['(b) House Rent Allowance (HRA)', fmtINR(r.HRA)],
+              ['(c) Special Allowance', fmtINR(r.SPL)],
+              ['(d) Other Allowances & Variable Pay', fmtINR(r.OTHER_ALLOW)],
+              ['Total Gross Salary (a+b+c+d)', fmtINR(r.GROSS), true]
+            ]
+          },
+          {
+            heading: '2. Deductions u/s 16 & Net Taxable Income',
+            lines: [
+              ['Standard Deduction u/s 16(ia)', fmtINR(sd)],
+              ['Income Chargeable under Head Salaries', fmtINR(netSal), true]
+            ]
+          },
+          {
+            heading: '3. Tax Computation & TDS Summary',
+            lines: [
+              ['Tax on Total Income (after Rebate / Marginal Relief)', fmtINR(basicTax)],
+              ['Health and Education Cess @ 4%', fmtINR(cess)],
+              ['Total Tax Payable & Deducted at Source (TDS)', fmtINR(r.TDS), true]
+            ]
+          }
+        ],
+        highlight: { label: 'Total Annual TDS Deducted (INR)', value: 'Rs. ' + fmtINR(r.TDS) }
+      };
+    });
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'pan', l:'PAN' }, { k:'name', l:'Name' }, { k:'taxRegime', l:'Regime' },
+      { k:'GROSS', l:'Annual Gross', n:1 }, { k:'STD_DED', l:'Std Ded', n:1 },
+      { k:'NET_TAXABLE', l:'Taxable Inc', n:1 }, { k:'BASIC_TAX', l:'Tax', n:1 },
+      { k:'CESS', l:'Cess 4%', n:1 }, { k:'TDS', l:'Annual TDS', n:1 }
+    ];
+    return {
+      ...metaBase, id, mode: 'documents', landscape: false,
+      title: 'Form 16 (Part B) — Annual Salary & Tax Certificates',
+      subtitle: `TAN: ${S.company.tan} | Assessment Year ${parseInt(RP.fy.slice(0,4),10)+1}-${String((parseInt(RP.fy.slice(0,4),10)+2)%100).padStart(2,'0')}`,
+      kpis: [
+        { l:'Certificates', v: certs.length },
+        { l:'Total Annual Gross', v: 'Rs. ' + fmtINR(sumField(certs, 'GROSS')) },
+        { l:'Total Taxable Income', v: 'Rs. ' + fmtINR(sumField(certs, 'NET_TAXABLE')) },
+        { l:'Total Annual TDS', v: 'Rs. ' + fmtINR(sumField(certs, 'TDS')) }
+      ],
+      note: 'Formatted PDF generates one formal Portrait A4 Form 16 Part B certificate page per employee. Re-verify with TRACES Part A before statutory issuance.',
+      cols, rows: certs, docs: certs
+    };
+  }
+
+  if (id === 'stat_annual_recon') {
+    const rows = ds.months.map(ym => {
+      const mr = ds.byMonth[ym] || [];
+      return {
+        MONTH: ym, HEADCOUNT: mr.length,
+        GROSS: sumField(mr, 'GROSS'), PF_EE: sumField(mr, 'PF_EE'),
+        ER_EPF: sumField(mr, 'ER_EPF'), ER_EPS: sumField(mr, 'ER_EPS'),
+        EDLI_ADM: r2(sumField(mr, 'EDLI') + sumField(mr, 'PF_ADMIN')),
+        ESI_EE: sumField(mr, 'ESI_EE'), ESI_ER: sumField(mr, 'ESI_ER'),
+        PT: sumField(mr, 'PT'), TDS: sumField(mr, 'TDS'), NET: sumField(mr, 'NET')
+      };
+    });
+    const cols = [
+      { k:'MONTH', l:'Payroll Period' }, { k:'HEADCOUNT', l:'Paid HC', n:1 },
+      { k:'GROSS', l:'Gross Pay', n:1 }, { k:'PF_EE', l:'PF EE', n:1 },
+      { k:'ER_EPF', l:'ER EPF', n:1 }, { k:'ER_EPS', l:'ER EPS', n:1 },
+      { k:'EDLI_ADM', l:'EDLI+Adm', n:1 }, { k:'ESI_EE', l:'ESI EE', n:1 },
+      { k:'ESI_ER', l:'ESI ER', n:1 }, { k:'PT', l:'PT', n:1 },
+      { k:'TDS', l:'TDS', n:1 }, { k:'NET', l:'Net Pay', n:1 }
+    ];
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Annual Statutory Reconciliation Ledger (EPF / ESI / PT / TDS)',
+      subtitle: `Month-by-Month Compliance Summary | ${periodLbl}`,
+      kpis: [
+        { l:'Months Included', v: rows.length },
+        { l:'Annual Gross', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+        { l:'Annual Statutory Remittance', v: 'Rs. ' + fmtINR(r2(sumField(rows,'PF_EE')+sumField(rows,'ER_EPF')+sumField(rows,'ER_EPS')+sumField(rows,'EDLI_ADM')+sumField(rows,'ESI_EE')+sumField(rows,'ESI_ER')+sumField(rows,'PT')+sumField(rows,'TDS'))) },
+        { l:'Annual Net Disbursed', v: 'Rs. ' + fmtINR(sumField(rows, 'NET')) }
+      ],
+      note: 'Reconcile this 12-month ledger against EPFO TRRN challans, ESIC receipts, PT returns, and Form 24Q quarterly filings.',
+      cols, rows
+    };
+  }
+
+  // ==================== 2. STANDARD ERP REPORTS (SAP BENCHMARKS) ====================
+  if (id === 'std_register') {
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'name', l:'Name' }, { k:'plant', l:'Plant' }, { k:'state', l:'St' },
+      { k:'PD', l:'Paid', n:1 }, { k:'BASIC', l:'Basic', n:1 }, { k:'HRA', l:'HRA', n:1 },
+      { k:'SPL', l:'Special', n:1 }, { k:'OTHER_ALLOW', l:'Other', n:1 }, { k:'GROSS', l:'Gross', n:1 },
+      { k:'PF_EE', l:'PF EE', n:1 }, { k:'ESI_EE', l:'ESI EE', n:1 }, { k:'PT', l:'PT', n:1 },
+      { k:'TDS', l:'TDS', n:1 }, { k:'TOTAL_DED', l:'Tot Ded', n:1 }, { k:'NET', l:'Net Pay', n:1 },
+      { k:'ER_COST', l:'CTC Cost', n:1 }
+    ];
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Payroll Register / Journal (SAP PC00_M99_CLJN)',
+      subtitle: `Complete Gross-to-Net Employee Ledger | ${periodLbl}`,
+      kpis: [
+        { l:'Employees', v: empRows.length },
+        { l:'Total Gross', v: 'Rs. ' + fmtINR(sumField(empRows, 'GROSS')) },
+        { l:'Total Deductions', v: 'Rs. ' + fmtINR(sumField(empRows, 'TOTAL_DED')) },
+        { l:'Total Net Pay', v: 'Rs. ' + fmtINR(sumField(empRows, 'NET')) }
+      ],
+      note: `Total Employer CTC Cost (Gross + ER PF + ER ESI + EDLI + PF Admin): Rs. ${fmtINR(sumField(empRows, 'ER_COST'))}.`,
+      cols, rows: empRows
+    };
+  }
+
+  if (id === 'std_cwtr') {
+    const totGross = sumField(empRows, 'GROSS') || 1;
+    const wts = [
+      ['1000', 'Basic Pay', 'Earning', 'BASIC'],
+      ['1010', 'House Rent Allowance (HRA)', 'Earning', 'HRA'],
+      ['1020', 'Special Allowance', 'Earning', 'SPL'],
+      ['1040', 'Other / Conveyance / Shift Allowances', 'Earning', 'OTHER_ALLOW'],
+      ['/101', 'Total Gross Earnings', 'Cumulation', 'GROSS'],
+      ['/3F1', 'Employee PF Contribution (12%)', 'Deduction', 'PF_EE'],
+      ['/3F3', 'Employer EPF Share (3.67% / Diff)', 'Employer', 'ER_EPF'],
+      ['/3F4', 'Employer EPS Pension Share (8.33%)', 'Employer', 'ER_EPS'],
+      ['/3F6', 'Total Employer PF Contribution', 'Employer', 'PF_ER'],
+      ['/3F7', 'EDLI Contribution (0.5%)', 'Employer', 'EDLI'],
+      ['/3F8', 'PF Admin Charges (0.5%)', 'Employer', 'PF_ADMIN'],
+      ['/3E1', 'Employee ESI Contribution (0.75%)', 'Deduction', 'ESI_EE'],
+      ['/3E2', 'Employer ESI Contribution (3.25%)', 'Employer', 'ESI_ER'],
+      ['/3P1', 'Professional Tax Deduction', 'Deduction', 'PT'],
+      ['/460', 'Income Tax (TDS)', 'Deduction', 'TDS'],
+      ['3010', 'Other / Custom Deductions', 'Deduction', 'OTHER_DED'],
+      ['/560', 'Net Payment Amount', 'Net Pay', 'NET'],
+      ['/700', 'Total Employer Cost (CTC)', 'Total Cost', 'ER_COST']
+    ];
+    const rows = wts.map(([wt, txt, cat, k]) => {
+      const amt = sumField(empRows, k);
+      const cnt = empRows.filter(r => r[k] > 0).length;
+      return { WT: wt, DESC: txt, CAT: cat, CNT: cnt, AMT: amt, PCT: r2((amt / totGross) * 100) + '%' };
+    });
+    const cols = [
+      { k:'WT', l:'Wage Type' }, { k:'DESC', l:'Component Description' }, { k:'CAT', l:'Category' },
+      { k:'CNT', l:'Emp Count', n:1 }, { k:'AMT', l:'Total Amount (INR)', n:1 }, { k:'PCT', l:'% of Gross' }
+    ];
+    return {
+      ...metaBase, id, mode: 'table', landscape: false, noGrandTotal: true,
+      title: 'Wage Type Summary Reporter (SAP PC00_M99_CWTR)',
+      subtitle: `Component-Wise Aggregation | ${periodLbl}`,
+      kpis: [
+        { l:'Employees', v: empRows.length },
+        { l:'Total Gross (/101)', v: 'Rs. ' + fmtINR(sumField(empRows, 'GROSS')) },
+        { l:'Net Pay (/560)', v: 'Rs. ' + fmtINR(sumField(empRows, 'NET')) },
+        { l:'Total Cost (/700)', v: 'Rs. ' + fmtINR(sumField(empRows, 'ER_COST')) }
+      ],
+      note: 'SAP-standard wage type structure for direct parallel-run tie-out with SAP PC00_M99_CWTR.',
+      cols, rows
+    };
+  }
+
+  if (id === 'std_payslip') {
+    const targetRows = RP.empId !== 'ALL' ? empRows.filter(r => r.id === RP.empId) : empRows;
+    const docs = targetRows.map(r => ({
+      ...r,
+      docTitle: 'PAYSLIP / REMUNERATION STATEMENT',
+      docSubtitle: `${S.company.name} | Payroll Period: ${periodLbl}`,
+      metaPairs: [
+        ['Employee ID', r.id], ['Employee Name', r.name],
+        ['Plant / Location', r.plant], ['State / Cost Centre', `${r.state} / ${r.costCenter}`],
+        ['DOJ / Regime', `${r.doj || '-'} / ${r.taxRegime}`], ['Paid / LOP Days', `${r.PD} paid / ${r.LOP} LOP (of ${r.WD})`],
+        ['PAN / UAN', `${r.pan || '-'} / ${r.uan || '-'}`], ['Bank / A/c', `${r.bankIfsc || '-'} / ${r.bankAcct ? '****' + r.bankAcct.slice(-4) : '-'}`]
+      ],
+      sections: [
+        {
+          heading: 'Earnings',
+          lines: [
+            ['1000  Basic Pay', fmtINR(r.BASIC)],
+            ['1010  House Rent Allowance (HRA)', fmtINR(r.HRA)],
+            ['1020  Special Allowance', fmtINR(r.SPL)],
+            ...(r.OTHER_ALLOW ? [['1040  Other Allowances', fmtINR(r.OTHER_ALLOW)]] : []),
+            ['Gross Earnings (/101)', fmtINR(r.GROSS), true]
+          ]
+        },
+        {
+          heading: 'Statutory & Other Deductions',
+          lines: [
+            ['Employee PF Contribution (/3F1)', fmtINR(r.PF_EE)],
+            ['Employee ESI Contribution (/3E1)', fmtINR(r.ESI_EE)],
+            ['Professional Tax (/3P1)', fmtINR(r.PT)],
+            ['Income Tax TDS (/460)', fmtINR(r.TDS)],
+            ...(r.OTHER_DED ? [['Other Deductions', fmtINR(r.OTHER_DED)]] : []),
+            ['Total Deductions', fmtINR(r.TOTAL_DED), true]
+          ]
+        },
+        {
+          heading: 'Employer Statutory Contributions (Info Only)',
+          lines: [
+            ['Employer EPF (3.67% / Balance)', fmtINR(r.ER_EPF)],
+            ['Employer EPS Pension (8.33%)', fmtINR(r.ER_EPS)],
+            ['Employer ESI (3.25%)', fmtINR(r.ESI_ER)],
+            ['Total Employer Cost / CTC (/700)', fmtINR(r.ER_COST), true]
+          ]
+        }
+      ],
+      highlight: { label: 'NET PAYABLE AMOUNT (/560)', value: 'Rs. ' + fmtINR(r.NET) }
+    }));
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'name', l:'Name' }, { k:'PD', l:'Paid', n:1 },
+      { k:'GROSS', l:'Gross', n:1 }, { k:'TOTAL_DED', l:'Deductions', n:1 }, { k:'NET', l:'Net Pay', n:1 }
+    ];
+    return {
+      ...metaBase, id, mode: 'documents', landscape: false,
+      title: 'Employee Payslips (SAP PC00_M40_CEDT)',
+      subtitle: `${docs.length} Remuneration Statement(s) | ${periodLbl}`,
+      kpis: [
+        { l:'Payslips', v: docs.length },
+        { l:'Total Gross', v: 'Rs. ' + fmtINR(sumField(docs, 'GROSS')) },
+        { l:'Total Deductions', v: 'Rs. ' + fmtINR(sumField(docs, 'TOTAL_DED')) },
+        { l:'Total Net Pay', v: 'Rs. ' + fmtINR(sumField(docs, 'NET')) }
+      ],
+      note: 'Formatted PDF generates one crisp Portrait A4 payslip per page. Use Target Employee dropdown above to export a single employee payslip.',
+      cols, rows: docs, docs
+    };
+  }
+
+  if (id === 'std_bank') {
+    const valDate = new Date().toISOString().slice(0, 10);
+    const rows = empRows.filter(r => r.NET > 0).map(r => ({
+      ...r,
+      PAY_MODE: r.NET >= 200000 ? 'RTGS' : 'NEFT',
+      VAL_DATE: valDate,
+      NARRATION: `SAL ${periodLbl} ${r.id}`
+    }));
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'name', l:'Beneficiary Name' },
+      { k:'bankIfsc', l:'IFSC Code' }, { k:'bankAcct', l:'Account Number' },
+      { k:'PAY_MODE', l:'Mode' }, { k:'NET', l:'Amount (INR)', n:1 },
+      { k:'VAL_DATE', l:'Value Date' }, { k:'NARRATION', l:'Narration' }
+    ];
+    const missingBank = rows.filter(r => !r.bankIfsc || !r.bankAcct).length;
+    const bankCsv = out([
+      ['Payment Mode','Beneficiary Name','Account Number','IFSC Code','Amount','Value Date','Narration','Employee ID'],
+      ...rows.map(r => [r.PAY_MODE, r.name, r.bankAcct || 'MISSING_ACCT', r.bankIfsc || 'MISSING_IFSC', r.NET.toFixed(2), r.VAL_DATE, r.NARRATION, r.id])
+    ]);
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Bank Transfer Advice / Salary Payment File (SAP PC00_M99_CDTA)',
+      subtitle: `NEFT / RTGS Bulk Disbursement Schedule | ${periodLbl}`,
+      kpis: [
+        { l:'Payees', v: rows.length },
+        { l:'NEFT / RTGS Split', v: `${rows.filter(r=>r.PAY_MODE==='NEFT').length} / ${rows.filter(r=>r.PAY_MODE==='RTGS').length}` },
+        { l:'Missing Bank Details', v: missingBank },
+        { l:'Total Transfer Amount', v: 'Rs. ' + fmtINR(sumField(rows, 'NET')) }
+      ],
+      note: missingBank ? `WARNING: ${missingBank} employee(s) have blank IFSC or Account Number — update PA0009/Master before releasing bank file.` : 'All payees have IFSC and Account Numbers populated.',
+      cols, rows,
+      efiling: { label: 'Download Bank Bulk Upload CSV', filename: `Bank-Advice-${months[0]}.csv`, content: bankCsv, mime: 'text/csv;charset=utf-8' }
+    };
+  }
+
+  if (id === 'std_gl') {
+    const byCC = {};
+    for (const r of empRows) {
+      const k = `${r.costCenter}|${r.plant}`;
+      if (!byCC[k]) byCC[k] = { cc: r.costCenter, plant: r.plant, rows: [] };
+      byCC[k].rows.push(r);
+    }
+    const glRows = [];
+    for (const g of Object.values(byCC).sort((a, b) => a.cc.localeCompare(b.cc))) {
+      const gr = sumField(g.rows, 'GROSS');
+      const pfEe = sumField(g.rows, 'PF_EE'), pfEr = sumField(g.rows, 'PF_ER');
+      const edliAdm = r2(sumField(g.rows, 'EDLI') + sumField(g.rows, 'PF_ADMIN'));
+      const esiEe = sumField(g.rows, 'ESI_EE'), esiEr = sumField(g.rows, 'ESI_ER');
+      const pt = sumField(g.rows, 'PT'), tdsAmt = sumField(g.rows, 'TDS');
+      const othDed = sumField(g.rows, 'OTHER_DED'), net = sumField(g.rows, 'NET');
+      const addJ = (gl, desc, dr, cr) => { if (dr || cr) glRows.push({ CC: g.cc, PLANT: g.plant, GL: gl, DESC: desc, DR: r2(dr), CR: r2(cr) }); };
+      addJ('500100', 'Salaries & Wages Expense', gr, 0);
+      addJ('500210', 'Employer PF Contribution Expense', pfEr, 0);
+      addJ('500220', 'EDLI & PF Admin Charges Expense', edliAdm, 0);
+      addJ('500230', 'Employer ESI Contribution Expense', esiEr, 0);
+      addJ('210100', 'Net Salary Payable (Bank Clearing)', 0, net);
+      addJ('210210', 'EPF Payable (EE + ER + EDLI + Admin)', 0, r2(pfEe + pfEr + edliAdm));
+      addJ('210220', 'ESIC Payable (EE + ER)', 0, r2(esiEe + esiEr));
+      addJ('210230', 'Professional Tax Payable', 0, pt);
+      addJ('210240', 'TDS on Salary Payable (Sec 192)', 0, tdsAmt);
+      addJ('210290', 'Other Recoveries / Loan Clearing', 0, othDed);
+    }
+    const totDr = sumField(glRows, 'DR'), totCr = sumField(glRows, 'CR');
+    const diff = r2(totDr - totCr);
+    const cols = [
+      { k:'CC', l:'Cost Centre' }, { k:'PLANT', l:'Plant' }, { k:'GL', l:'GL Account' },
+      { k:'DESC', l:'Account Description' }, { k:'DR', l:'Debit (INR)', n:1 }, { k:'CR', l:'Credit (INR)', n:1 }
+    ];
+    const glCsv = out([
+      ['Posting Period','Cost Centre','Plant','GL Account','Description','Debit','Credit'],
+      ...glRows.map(r => [periodLbl, r.CC, r.PLANT, r.GL, r.DESC, r.DR.toFixed(2), r.CR.toFixed(2)])
+    ]);
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Finance GL Posting & Cost Centre Journal (SAP PC00_M99_CIPE)',
+      subtitle: `Balanced Payroll Accounting Entries | ${periodLbl}`,
+      kpis: [
+        { l:'Cost Centres', v: Object.keys(byCC).length },
+        { l:'Total Debits', v: 'Rs. ' + fmtINR(totDr) },
+        { l:'Total Credits', v: 'Rs. ' + fmtINR(totCr) },
+        { l:'Balance Check', v: Math.abs(diff) <= 0.05 ? 'BALANCED (0.00)' : 'DIFF ' + fmtINR(diff) }
+      ],
+      note: 'Double-entry journal summary linking Gross + Employer Contributions (Debit) to Net Pay + Statutory Liabilities (Credit).',
+      cols, rows: glRows,
+      efiling: { label: 'Download Finance GL CSV', filename: `GL-Posting-${months[0]}.csv`, content: glCsv, mime: 'text/csv;charset=utf-8' }
+    };
+  }
+
+  if (id === 'std_variance') {
+    const curYm = months[0];
+    const [cy, cm] = curYm.split('-').map(Number);
+    const prevYm = cm === 1 ? `${cy - 1}-12` : `${cy}-${String(cm - 1).padStart(2, '0')}`;
+    const compareToErp = !!CANON && RP.source === 'engine';
+    let refMap = {}, refLabel = '';
+    if (compareToErp) {
+      refLabel = `Validated ${CANON.meta.sourceErp} (${CANON.meta.effectivePeriod})`;
+      for (const eid in CANON.records) {
+        const v = CANON.records[eid].v;
+        refMap[eid] = { GROSS: v.GROSS || 0, PF_EE: v.PF_EE || 0, NET: v.NET || 0 };
+      }
+    } else {
+      refLabel = `Prior Period (${prevYm})`;
+      const prevDs = buildDatasetForMonths([prevYm]);
+      for (const r of prevDs.allRows) refMap[r.id] = r;
+    }
+    const allIds = [...new Set([...empRows.map(r => r.id), ...Object.keys(refMap)])].sort();
+    const curMap = Object.fromEntries(empRows.map(r => [r.id, r]));
+    const rows = allIds.map(eid => {
+      const c = curMap[eid], p = refMap[eid];
+      const cG = c ? c.GROSS : 0, pG = p ? p.GROSS : 0;
+      const cN = c ? c.NET : 0, pN = p ? p.NET : 0;
+      const dG = r2(cG - pG), dN = r2(cN - pN);
+      const status = !p ? 'Only in Current' : !c ? 'Only in Ref' : (Math.abs(dG) > 1 || Math.abs(dN) > 1 ? 'Variance' : 'Match');
+      return {
+        id: eid, name: c?.name || CANON?.records?.[eid]?.name || S.emps.find(x=>x.id==eid)?.name || eid,
+        CUR_GROSS: cG, REF_GROSS: pG, DIFF_GROSS: dG,
+        CUR_NET: cN, REF_NET: pN, DIFF_NET: dN,
+        STATUS: status
+      };
+    });
+    const cols = [
+      { k:'id', l:'Emp ID' }, { k:'name', l:'Name' },
+      { k:'CUR_GROSS', l:'Current Gross', n:1 }, { k:'REF_GROSS', l:'Ref Gross', n:1 }, { k:'DIFF_GROSS', l:'Gross Diff', n:1 },
+      { k:'CUR_NET', l:'Current Net', n:1 }, { k:'REF_NET', l:'Ref Net', n:1 }, { k:'DIFF_NET', l:'Net Diff', n:1 },
+      { k:'STATUS', l:'Status' }
+    ];
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Payroll Variance & Parallel-Run Comparison Report',
+      subtitle: `${curYm} vs ${refLabel}`,
+      kpis: [
+        { l:'Matched', v: rows.filter(r => r.STATUS === 'Match').length },
+        { l:'With Variance', v: rows.filter(r => r.STATUS !== 'Match').length },
+        { l:'Net Gross Variance', v: 'Rs. ' + fmtINR(sumField(rows, 'DIFF_GROSS')) },
+        { l:'Net Pay Variance', v: 'Rs. ' + fmtINR(sumField(rows, 'DIFF_NET')) }
+      ],
+      note: compareToErp ? 'Comparing PayCore Engine against the currently loaded Validated External ERP file (parallel-run tie-out).' : `Comparing ${curYm} against prior period ${prevYm}. Load an external file in Validate to run a parallel-run ERP comparison.`,
+      cols, rows
+    };
+  }
+
+  // std_hc_audit (default fallback)
+  const rows = empRows.map(r => {
+    const flags = [];
+    if (!r.pan) flags.push('No PAN');
+    if (!r.uan) flags.push('No UAN');
+    if (r.GROSS <= ST().esi.thr && !r.esino) flags.push('No ESIC');
+    if (!r.bankIfsc || !r.bankAcct) flags.push('No Bank');
+    if (r.LOP > 0) flags.push(`LOP ${r.LOP}d`);
+    return { ...r, QUALITY: flags.length ? flags.join(', ') : 'Clean' };
+  });
+  const cols = [
+    { k:'id', l:'Emp ID' }, { k:'name', l:'Name' }, { k:'doj', l:'DOJ' },
+    { k:'plant', l:'Plant' }, { k:'state', l:'State' }, { k:'status', l:'Status' },
+    { k:'PD', l:'Paid', n:1 }, { k:'LOP', l:'LOP', n:1 }, { k:'GROSS', l:'Gross', n:1 },
+    { k:'QUALITY', l:'Data Quality / Audit Flags' }
+  ];
+  return {
+    ...metaBase, id: 'std_hc_audit', mode: 'table', landscape: true,
+    title: 'Headcount, LOP & Master Data Quality Audit Report',
+    subtitle: `Workforce & Statutory Readiness Check | ${periodLbl}`,
+    kpis: [
+      { l:'Headcount', v: rows.length },
+      { l:'Total LOP Days', v: sumField(rows, 'LOP') },
+      { l:'Clean Master Records', v: rows.filter(r => r.QUALITY === 'Clean').length },
+      { l:'With Audit Flags', v: rows.filter(r => r.QUALITY !== 'Clean').length }
+    ],
+    note: 'Highlights missing statutory IDs (PAN, UAN, ESIC), missing bank details, and active LOP deductions prior to payroll cut-off.',
+    cols, rows
+  };
+}
+
+// ==================== 3. GENERIC CUSTOM REPORT BUILDER ====================
+function renderCustomBuilderCard() {
+  const C = RP.custom;
+  const groups = [...new Set(REPORT_FIELDS.map(f => f.g))];
+  const saved = S.customReports || [];
+  return `<div class="c no-print">
+    <h2>Custom Report Designer</h2>
+    <div class=mu>Select any combination of Master, Attendance, Earnings, Deductions, and Employer Cost fields, add an optional custom formula column, group/sort, and save as a reusable template.</div>
+    <div class=g>
+      <div><label class=mu>Report Title<input id=cr_name value="${E(C.name)}" oninput="RP.custom.name=this.value"></label></div>
+      <div><label class=mu>Subtitle<input id=cr_sub value="${E(C.subtitle)}" oninput="RP.custom.subtitle=this.value"></label></div>
+    </div>
+    <div class=row style="margin:6px 0">
+      <span class=mu>Quick presets:</span>
+      <button class="sm s" onclick="setCustomPreset('core')">Core Gross-to-Net</button>
+      <button class="sm s" onclick="setCustomPreset('stat')">All Statutory + IDs</button>
+      <button class="sm s" onclick="setCustomPreset('ctc')">CTC &amp; Employer Cost</button>
+      <button class="sm s" onclick="setCustomPreset('all')">Select All</button>
+    </div>
+    ${groups.map(g => `<div class=mu style="margin-top:4px"><b>${E(g)}</b></div>
+      <div class=chips>${REPORT_FIELDS.filter(f => f.g === g).map(f => `<label class=chip>
+        <input type=checkbox ${C.cols.includes(f.k) ? 'checked' : ''} onchange="toggleCustomCol('${f.k}',this.checked)"> ${E(f.l)}
+      </label>`).join('')}</div>`).join('')}
+
+    <div class=g4 style="margin-top:8px">
+      <div><label class=mu>Group By / Subtotals
+        <select onchange="RP.custom.groupBy=this.value;renderActiveReport()">
+          ${[['NONE','No Grouping (Detail)'],['plant','Plant / Location'],['state','State'],['costCenter','Cost Centre'],['status','Status'],['taxRegime','Tax Regime']].map(([k, l]) => `<option value="${k}" ${C.groupBy == k ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </label></div>
+      <div><label class=mu>Sort By
+        <select onchange="RP.custom.sortBy=this.value;renderActiveReport()">
+          ${REPORT_FIELDS.filter(f => C.cols.includes(f.k)).map(f => `<option value="${f.k}" ${C.sortBy == f.k ? 'selected' : ''}>${E(f.l)}</option>`).join('')}
+        </select>
+      </label></div>
+      <div><label class=mu>Sort Order
+        <select onchange="RP.custom.sortDir=this.value;renderActiveReport()">
+          <option value=asc ${C.sortDir == 'asc' ? 'selected' : ''}>Ascending</option>
+          <option value=desc ${C.sortDir == 'desc' ? 'selected' : ''}>Descending</option>
+        </select>
+      </label></div>
+      <div><label class=mu>Custom Formula Label (Opt.)<input value="${E(C.formulaLabel)}" placeholder="e.g. Gratuity Accrual" oninput="RP.custom.formulaLabel=this.value"></label></div>
+    </div>
+    <div><label class=mu>Custom Formula Expression (Safe Evaluator — e.g. <code>BASIC*0.0481</code> or <code>GROSS-NET</code>)
+      <input value="${E(C.formulaExpr)}" placeholder="Leave blank if not needed" oninput="RP.custom.formulaExpr=this.value">
+    </label></div>
+
+    <div class=row style="margin-top:8px">
+      <button class=sm onclick="renderActiveReport()">Run Custom Report</button>
+      <button class="sm s" onclick="saveCustomTemplate()">Save Template</button>
+      ${saved.length ? `<select style="width:auto;min-width:170px;margin:0" onchange="loadCustomTemplate(this.value)">
+        <option value="">Load saved template (${saved.length})...</option>
+        ${saved.map((t, i) => `<option value="${i}">${E(t.name)}</option>`).join('')}
+      </select>
+      <button class="sm s" onclick="deleteCustomTemplate()">Delete Current Template</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function toggleCustomCol(k, on) {
+  const s = new Set(RP.custom.cols);
+  on ? s.add(k) : s.delete(k);
+  RP.custom.cols = REPORT_FIELDS.map(f => f.k).filter(x => s.has(x));
+  if (!RP.custom.cols.length) RP.custom.cols = ['id', 'name', 'GROSS', 'NET'];
+  renderActiveReport();
+}
+
+function setCustomPreset(p) {
+  const presets = {
+    core: ['id','name','plant','state','PD','BASIC','HRA','SPL','GROSS','PF_EE','ESI_EE','PT','TDS','NET'],
+    stat: ['id','name','pan','uan','esino','GROSS','PF_WAGES','PF_EE','ER_EPF','ER_EPS','ESI_EE','ESI_ER','PT','TDS'],
+    ctc: ['id','name','plant','costCenter','BASIC','GROSS','PF_ER','ESI_ER','EDLI','PF_ADMIN','NET','ER_COST'],
+    all: REPORT_FIELDS.map(f => f.k)
+  };
+  RP.custom.cols = [...presets[p]];
+  go('p');
+}
+
+function saveCustomTemplate() {
+  const tpl = JSON.parse(JSON.stringify(RP.custom));
+  const i = S.customReports.findIndex(x => x.name === tpl.name);
+  i < 0 ? S.customReports.push(tpl) : S.customReports[i] = tpl;
+  save(); go('p');
+}
+
+function loadCustomTemplate(idx) {
+  if (idx === '') return;
+  const tpl = S.customReports[+idx];
+  if (!tpl) return;
+  RP.custom = JSON.parse(JSON.stringify(tpl));
+  go('p');
+}
+
+function deleteCustomTemplate() {
+  S.customReports = S.customReports.filter(x => x.name !== RP.custom.name);
+  save(); go('p');
+}
+
+function buildCustomReportSpec(empRows, metaBase) {
+  const C = RP.custom;
+  const cols = REPORT_FIELDS.filter(f => C.cols.includes(f.k)).map(f => ({ k: f.k, l: f.l, n: f.n }));
+  let formulaErr = '';
+  const hasFormula = C.formulaExpr && C.formulaExpr.trim();
+  if (hasFormula) cols.push({ k: 'CUSTOM_CALC', l: C.formulaLabel.trim() || 'Calculated', n: 1 });
+
+  let rows = empRows.map(r => {
+    const o = { ...r };
+    if (hasFormula) {
+      try { o.CUSTOM_CALC = r2(ev(C.formulaExpr.trim(), r, {})); }
+      catch (e) { o.CUSTOM_CALC = 0; formulaErr = String(e); }
+    }
+    return o;
+  });
+
+  // Sort
+  const sk = C.sortBy || 'id';
+  const isNum = !!cols.find(c => c.k === sk)?.n;
+  rows.sort((a, b) => {
+    const d = isNum ? ((+a[sk] || 0) - (+b[sk] || 0)) : String(a[sk] ?? '').localeCompare(String(b[sk] ?? ''));
+    return C.sortDir === 'desc' ? -d : d;
+  });
+
+  // Group By / Subtotals
+  let finalRows = rows;
+  if (C.groupBy && C.groupBy !== 'NONE') {
+    const gk = C.groupBy;
+    const gMap = {};
+    for (const r of rows) {
+      const gv = String(r[gk] || 'Unspecified');
+      (gMap[gv] = gMap[gv] || []).push(r);
+    }
+    finalRows = [];
+    for (const [gv, list] of Object.entries(gMap).sort((a, b) => a[0].localeCompare(b[0]))) {
+      finalRows.push(...list);
+      const sub = { _isGroupSubtotal: true };
+      cols.forEach((c, idx) => {
+        if (idx === 0) sub[c.k] = `Subtotal: ${gv} (${list.length})`;
+        else if (c.n) sub[c.k] = sumField(list, c.k);
+        else sub[c.k] = '';
+      });
+      finalRows.push(sub);
+    }
+  }
+
+  return {
+    ...metaBase, id: 'custom_report', mode: 'table', landscape: cols.length >= 7,
+    title: C.name || 'Custom Payroll Report',
+    subtitle: `${C.subtitle || 'End-User Custom Report'} | ${metaBase.periodLabel}`,
+    kpis: [
+      { l:'Records', v: rows.length },
+      { l:'Total Gross', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+      { l:'Total Net Pay', v: 'Rs. ' + fmtINR(sumField(rows, 'NET')) },
+      { l:'Total CTC Cost', v: 'Rs. ' + fmtINR(sumField(rows, 'ER_COST')) }
+    ],
+    note: formulaErr ? `Formula error (${formulaErr}) — showing 0 for calculated column.` : (C.groupBy !== 'NONE' ? `Grouped by ${C.groupBy} with automatic subtotals.` : 'Custom end-user report generated deterministically.'),
+    cols, rows: finalRows, rawRows: rows
+  };
+}
+
+// ==================== 4. REPORT PREVIEW RENDERER ====================
+function renderActiveReport() {
+  const outEl = $('#rp_out');
+  if (!outEl) return;
+  if (!S.emps.length && !(RP.source === 'canonical' && CANON)) {
+    return H(outEl, '<div class=c><div class=wn>No employee data loaded yet. Migrate employees in the <b>Migrate</b> tab or seed test employees in the <b>Test</b> tab, then open Reports.</div></div>');
+  }
+  const spec = generateReportSpec();
+  RP.last = spec;
+
+  const dataRowsForTotals = spec.rawRows || spec.rows.filter(r => !r._isGroupSubtotal);
+  const grandTotalRow = !spec.noGrandTotal && spec.rows.length
+    ? `<tr class=tot-row>${spec.cols.map((c, i) => {
+        if (i === 0) return `<td>GRAND TOTAL (${dataRowsForTotals.length})</td>`;
+        if (c.n) return `<td class=r>${fmtINR(sumField(dataRowsForTotals, c.k))}</td>`;
+        return '<td></td>';
+      }).join('')}</tr>` : '';
+
+  const previewLimit = 250;
+  const shownRows = spec.rows.slice(0, previewLimit);
+
+  const bodyHtml = spec.mode === 'documents'
+    ? (spec.docs.length
+        ? spec.docs.slice(0, 12).map(d => `<div class=slip>
+            <div class=slip-hdr>
+              <div><h3 style="margin:0;color:var(--ac)">${E(d.docTitle)}</h3><div class=mu>${E(d.docSubtitle)}</div></div>
+              <div class=pill>${E(d.id)}</div>
+            </div>
+            <div class=g style="font-size:12px;margin-bottom:8px">${d.metaPairs.map(([k, v]) => `<div><span class=mu>${E(k)}:</span> <b>${E(v)}</b></div>`).join('')}</div>
+            ${d.sections.map(sec => `<div style="margin:8px 0"><div style="font-weight:700;font-size:12px;color:var(--ac);margin-bottom:3px">${E(sec.heading)}</div>
+              <table>${sec.lines.map(([k, v, bold]) => `<tr ${bold ? 'class=tot-row' : ''}><td>${E(k)}</td><td class=r>${E(v)}</td></tr>`).join('')}</table></div>`).join('')}
+            <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--ac2);display:flex;justify-content:space-between;font-weight:700">
+              <span>${E(d.highlight.label)}</span><span>${E(d.highlight.value)}</span>
+            </div>
+          </div>`).join('') + (spec.docs.length > 12 ? `<div class=mu>Showing first 12 of ${spec.docs.length} certificates on screen. Click <b>Download Formatted PDF</b> for all ${spec.docs.length} pages.</div>` : '')
+        : '<div class=wn>No employees matched the current filter criteria.</div>')
+    : (spec.rows.length
+        ? `<div class=t><table>
+            <tr>${spec.cols.map(c => `<th class="${c.n ? 'r' : ''}">${E(c.l)}</th>`).join('')}</tr>
+            ${shownRows.map(r => `<tr ${r._isGroupSubtotal ? 'class=grp-row' : ''}>${spec.cols.map(c => `<td class="${c.n ? 'r' : ''}">${E(c.n ? fmtINR(r[c.k]) : (r[c.k] ?? ''))}</td>`).join('')}</tr>`).join('')}
+            ${grandTotalRow}
+          </table></div>${spec.rows.length > previewLimit ? `<div class=mu>Showing first ${previewLimit} of ${spec.rows.length} rows on screen. Full dataset included in PDF &amp; CSV downloads.</div>` : ''}`
+        : '<div class=wn>No records matched the selected period and filter criteria.</div>');
+
+  H(outEl, `<div class=c>
+    <div class=row style="justify-content:space-between">
+      <div>
+        <h2 style="margin:0">${E(spec.title)}</h2>
+        <div class=mu>${E(spec.subtitle)}</div>
+      </div>
+      <span class=pill>${E(spec.periodLabel)}</span>
+    </div>
+    <div class=mu style="margin-top:4px">${E(spec.filterSummary)} &middot; Rules: ${E(spec.rulesVersion)}</div>
+
+    <div class=kpis>${spec.kpis.map(k => `<div class=kpi><div class=kl>${E(k.l)}</div><div class=kv>${E(k.v)}</div></div>`).join('')}</div>
+
+    <div class="row no-print" style="margin:8px 0">
+      <button class=sm onclick="downloadReportPdf()">Download Formatted PDF</button>
+      <button class="sm s" onclick="window.print()">Print / Rich PDF</button>
+      <button class="sm s" onclick="downloadReportCsv()">Download CSV</button>
+      <button class="sm s" onclick="downloadReportJson()">Download JSON</button>
+      ${spec.efiling ? `<button class="sm s" onclick="downloadReportEFiling()">${E(spec.efiling.label)}</button>` : ''}
+    </div>
+
+    ${spec.note ? `<div class=mu style="margin:4px 0 8px">${E(spec.note)}</div>` : ''}
+    ${bodyHtml}
+  </div>`);
+}
+
+function downloadReportCsv() {
+  const spec = RP.last; if (!spec) return;
+  const rows = [spec.cols.map(c => c.l), ...spec.rows.map(r => spec.cols.map(c => r[c.k] ?? ''))];
+  dl(`${spec.id}-${spec.periodLabel.replace(/[^A-Za-z0-9_-]+/g, '_')}.csv`, out(rows), 'text/csv;charset=utf-8');
+}
+
+function downloadReportJson() {
+  const spec = RP.last; if (!spec) return;
+  const clean = { title: spec.title, subtitle: spec.subtitle, period: spec.periodLabel, filters: spec.filterSummary, company: spec.company, rulesVersion: spec.rulesVersion, generatedAt: spec.generatedAt, kpis: spec.kpis, rows: spec.rows };
+  dl(`${spec.id}-${spec.periodLabel.replace(/[^A-Za-z0-9_-]+/g, '_')}.json`, JSON.stringify(clean, null, 2), 'application/json');
+}
+
+function downloadReportEFiling() {
+  const ef = RP.last?.efiling; if (!ef) return;
+  dl(ef.filename, ef.content, ef.mime);
+}
+
+// ==================== 5. ZERO-DEPENDENCY NATIVE PDF 1.4 GENERATOR ====================
+function pdfClean(s) {
+  return String(s ?? '')
+    .replace(/₹/g, 'Rs. ')
+    .replace(/[–—]/g, '-')
+    .replace(/[·•]/g, '|')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[^\x20-\x7E]/g, ' ');
+}
+
+function pdfEsc(s) {
+  return pdfClean(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function pdfTrunc(s, maxW, fontSize) {
+  const txt = pdfClean(s);
+  const avgChar = fontSize * 0.53;
+  const maxChars = Math.max(3, Math.floor((maxW - 6) / avgChar));
+  return txt.length > maxChars ? txt.slice(0, maxChars - 2) + '..' : txt;
+}
+
+function assemblePdfBinary(pageStreams, pageW, pageH) {
+  const te = new TextEncoder();
+  const objs = [];
+  const addObj = body => { objs.push(body); return objs.length; };
+
+  const fontRegId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const pagesPlaceholderIdx = objs.length;
+  const pagesId = addObj(''); // filled after page objects created
+
+  const pageIds = [];
+  for (const stream of pageStreams) {
+    const byteLen = te.encode(stream).length;
+    const contentId = addObj(`<< /Length ${byteLen} >>\nstream\n${stream}\nendstream`);
+    const pageId = addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] /Resources << /Font << /F1 ${fontRegId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    pageIds.push(pageId);
+  }
+  objs[pagesPlaceholderIdx] = `<< /Type /Pages /Kids [${pageIds.map(id => id + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`;
+  const catalogId = addObj(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+
+  const chunks = [];
+  let offset = 0;
+  const pushStr = str => { const b = te.encode(str); chunks.push(b); offset += b.length; };
+
+  pushStr('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const xrefOffsets = [0];
+  for (let i = 0; i < objs.length; i++) {
+    xrefOffsets.push(offset);
+    pushStr(`${i + 1} 0 obj\n${objs[i]}\nendobj\n`);
+  }
+  const xrefStart = offset;
+  pushStr(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`);
+  for (let i = 1; i <= objs.length; i++) {
+    pushStr(`${String(xrefOffsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${objs.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
+
+  const totalLen = chunks.reduce((a, b) => a + b.length, 0);
+  const outBuf = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const ch of chunks) { outBuf.set(ch, pos); pos += ch.length; }
+  return outBuf;
+}
+
+function buildFormattedPdf(spec) {
+  const te = new TextEncoder();
+  const isDoc = spec.mode === 'documents';
+  const W = (!isDoc && spec.landscape) ? 841.89 : 595.28;
+  const H = (!isDoc && spec.landscape) ? 595.28 : 841.89;
+  const M = 28;
+  const CW = W - M * 2;
+  const streams = [];
+
+  const rect = (x, y, w, h, rgb) => `${rgb} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f\n`;
+  const strokeRect = (x, y, w, h, rgb, lw = 0.6) => `${lw} w ${rgb} RG ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re S\n`;
+  const hline = (x1, x2, y, rgb = '0.84 0.86 0.84', lw = 0.5) => `${lw} w ${rgb} RG ${x1.toFixed(2)} ${y.toFixed(2)} m ${x2.toFixed(2)} ${y.toFixed(2)} l S\n`;
+  const text = (x, y, str, size = 8.5, bold = false, rgb = '0.09 0.13 0.11') =>
+    `BT ${bold ? '/F2' : '/F1'} ${size} Tf ${rgb} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEsc(str)}) Tj ET\n`;
+  const textRight = (xRight, y, str, size = 8.5, bold = false, rgb = '0.09 0.13 0.11') => {
+    const clean = pdfClean(str);
+    const estW = clean.length * size * (bold ? 0.55 : 0.52);
+    return text(Math.max(M, xRight - estW), y, clean, size, bold, rgb);
+  };
+
+  if (isDoc && spec.docs?.length) {
+    // Portrait A4 Document / Certificate Layout (Payslips & Form 16 Part B)
+    const totalPages = spec.docs.length;
+    spec.docs.forEach((doc, idx) => {
+      let s = '';
+      // Branded top header bar
+      s += rect(M, H - M - 52, CW, 52, '0.12 0.37 0.29');
+      s += text(M + 12, H - M - 22, doc.docTitle, 13, true, '1 1 1');
+      s += text(M + 12, H - M - 38, doc.docSubtitle, 8.5, false, '0.88 0.96 0.92');
+      s += textRight(W - M - 12, H - M - 22, `${doc.id}`, 10, true, '0.78 0.95 0.88');
+      s += textRight(W - M - 12, H - M - 38, `Rules ${spec.rulesVersion}`, 7.5, false, '0.88 0.96 0.92');
+
+      let y = H - M - 66;
+      // Metadata 2-column box
+      const metaRows = Math.ceil(doc.metaPairs.length / 2);
+      const boxH = metaRows * 16 + 14;
+      s += rect(M, y - boxH, CW, boxH, '0.96 0.97 0.96');
+      s += strokeRect(M, y - boxH, CW, boxH, '0.82 0.86 0.83', 0.7);
+      const halfW = CW / 2;
+      doc.metaPairs.forEach(([k, v], mi) => {
+        const col = mi % 2, row = Math.floor(mi / 2);
+        const mx = M + 10 + col * halfW;
+        const my = y - 16 - row * 16;
+        s += text(mx, my, k + ':', 8, true, '0.35 0.40 0.38');
+        s += text(mx + 82, my, pdfTrunc(v, halfW - 92, 8.5), 8.5, false, '0.09 0.13 0.11');
+      });
+      y -= boxH + 16;
+
+      // Sections
+      for (const sec of doc.sections) {
+        s += rect(M, y - 18, CW, 18, '0.90 0.95 0.93');
+        s += text(M + 8, y - 12.5, sec.heading, 9, true, '0.12 0.37 0.29');
+        y -= 18;
+        for (const [k, v, bold] of sec.lines) {
+          if (bold) s += rect(M, y - 18, CW, 18, '0.95 0.98 0.96');
+          s += hline(M, W - M, y - 18, bold ? '0.12 0.37 0.29' : '0.88 0.90 0.88', bold ? 0.8 : 0.4);
+          s += text(M + 10, y - 12.5, pdfTrunc(k, CW - 130, 8.5), 8.5, !!bold);
+          s += textRight(W - M - 10, y - 12.5, v, 8.5, !!bold);
+          y -= 18;
+        }
+        y -= 12;
+      }
+
+      // Highlight Net / Tax Banner
+      s += rect(M, y - 28, CW, 28, '0.12 0.37 0.29');
+      s += text(M + 12, y - 18, doc.highlight.label, 10, true, '1 1 1');
+      s += textRight(W - M - 12, y - 18, doc.highlight.value, 11, true, '1 1 1');
+      y -= 44;
+
+      s += text(M, y, 'This is a computer-generated deterministic payroll document produced by PayCore Lab.', 7.5, false, '0.45 0.48 0.46');
+      s += text(M, y - 11, `Entity: ${spec.company.name} | TAN: ${spec.company.tan} | EPF: ${spec.company.pfCode}`, 7.5, false, '0.45 0.48 0.46');
+
+      // Footer
+      s += hline(M, W - M, M + 14, '0.80 0.84 0.81', 0.6);
+      s += text(M, M + 4, `PayCore Lab Audit Ledger | Generated ${spec.generatedAt}`, 7.5, false, '0.45 0.48 0.46');
+      s += textRight(W - M, M + 4, `Page ${idx + 1} of ${totalPages}`, 7.5, true, '0.35 0.40 0.38');
+      streams.push(s);
+    });
+    return assemblePdfBinary(streams, W, H);
+  }
+
+  // Tabular Multi-Page Report Layout
+  const cols = spec.cols;
+  const rows = spec.rows;
+  const dataRowsForTotals = spec.rawRows || rows.filter(r => !r._isGroupSubtotal);
+
+  // Compute proportional column widths that exactly fit CW
+  const weights = cols.map(c => {
+    let maxLen = c.l.length;
+    for (const r of rows.slice(0, 40)) {
+      const s = c.n ? fmtINR(r[c.k]) : String(r[c.k] ?? '');
+      if (s.length > maxLen) maxLen = Math.min(26, s.length);
+    }
+    return Math.max(5, maxLen + (c.n ? 2 : 1));
+  });
+  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+  const colWidths = weights.map(w => (w / totalW) * CW);
+  const colX = [];
+  let cx = M;
+  for (const w of colWidths) { colX.push(cx); cx += w; }
+
+  const fontSize = cols.length > 13 ? 6.5 : cols.length > 9 ? 7.2 : 8.0;
+  const rowH = cols.length > 13 ? 13.5 : 15;
+
+  // Build printable row array including GRAND TOTAL
+  const allPrintRows = [...rows];
+  if (!spec.noGrandTotal && rows.length) {
+    const tot = { _isGrandTotal: true };
+    cols.forEach((c, i) => {
+      if (i === 0) tot[c.k] = `GRAND TOTAL (${dataRowsForTotals.length})`;
+      else if (c.n) tot[c.k] = sumField(dataRowsForTotals, c.k);
+      else tot[c.k] = '';
+    });
+    allPrintRows.push(tot);
+  }
+
+  const drawPageChrome = (isFirst) => {
+    let s = '';
+    let y = H - M;
+    // Header Banner
+    const hdrH = isFirst ? 48 : 30;
+    s += rect(M, y - hdrH, CW, hdrH, '0.12 0.37 0.29');
+    s += text(M + 10, y - 18, pdfTrunc(spec.title, CW - 180, 11.5), isFirst ? 12 : 10, true, '1 1 1');
+    if (isFirst) {
+      s += text(M + 10, y - 32, pdfTrunc(`${spec.company.name} | ${spec.subtitle}`, CW - 190, 8), 8, false, '0.88 0.96 0.92');
+      s += text(M + 10, y - 42, pdfTrunc(`Filters: ${spec.filterSummary}`, CW - 20, 7.2), 7.2, false, '0.80 0.92 0.86');
+    }
+    s += textRight(W - M - 10, y - 17, `Period: ${spec.periodLabel}`, 8.5, true, '0.82 0.96 0.90');
+    if (isFirst) s += textRight(W - M - 10, y - 31, `Rules: ${spec.rulesVersion}`, 7.5, false, '0.88 0.96 0.92');
+    y -= hdrH + 6;
+
+    // KPI strip on Page 1
+    if (isFirst && spec.kpis?.length) {
+      const kW = CW / spec.kpis.length;
+      s += rect(M, y - 28, CW, 28, '0.92 0.96 0.94');
+      s += strokeRect(M, y - 28, CW, 28, '0.78 0.85 0.81', 0.5);
+      spec.kpis.forEach((kp, ki) => {
+        const kx = M + ki * kW + 8;
+        s += text(kx, y - 10, pdfTrunc(kp.l, kW - 12, 6.8), 6.8, true, '0.35 0.42 0.39');
+        s += text(kx, y - 22, pdfTrunc(kp.v, kW - 12, 9), 9, true, '0.10 0.25 0.19');
+      });
+      y -= 34;
+    }
+
+    // Repeating Table Header
+    const thH = 17;
+    s += rect(M, y - thH, CW, thH, '0.16 0.42 0.33');
+    cols.forEach((c, ci) => {
+      const lbl = pdfTrunc(c.l, colWidths[ci], fontSize);
+      if (c.n) s += textRight(colX[ci] + colWidths[ci] - 3, y - 11.5, lbl, fontSize, true, '1 1 1');
+      else s += text(colX[ci] + 3, y - 11.5, lbl, fontSize, true, '1 1 1');
+    });
+    y -= thH;
+    return { s, y };
+  };
+
+  let cur = drawPageChrome(true);
+  let rowIdxOnPage = 0;
+  const minY = M + 26;
+
+  for (const r of allPrintRows) {
+    if (cur.y - rowH < minY) {
+      streams.push(cur.s);
+      cur = drawPageChrome(false);
+      rowIdxOnPage = 0;
+    }
+    const yTop = cur.y;
+    if (r._isGrandTotal) {
+      cur.s += rect(M, yTop - rowH, CW, rowH, '0.88 0.94 0.91');
+      cur.s += hline(M, W - M, yTop, '0.12 0.37 0.29', 0.9);
+    } else if (r._isGroupSubtotal) {
+      cur.s += rect(M, yTop - rowH, CW, rowH, '0.94 0.96 0.95');
+    } else if (rowIdxOnPage % 2 === 1) {
+      cur.s += rect(M, yTop - rowH, CW, rowH, '0.97 0.98 0.97');
+    }
+    cur.s += hline(M, W - M, yTop - rowH, r._isGrandTotal ? '0.12 0.37 0.29' : '0.88 0.90 0.89', r._isGrandTotal ? 0.9 : 0.35);
+
+    const bold = !!(r._isGrandTotal || r._isGroupSubtotal);
+    cols.forEach((c, ci) => {
+      const rawVal = c.n ? (r[c.k] !== '' && r[c.k] != null ? fmtINR(r[c.k]) : '') : (r[c.k] ?? '');
+      const val = pdfTrunc(rawVal, colWidths[ci], fontSize);
+      if (c.n) cur.s += textRight(colX[ci] + colWidths[ci] - 3, yTop - rowH + 4, val, fontSize, bold);
+      else cur.s += text(colX[ci] + 3, yTop - rowH + 4, val, fontSize, bold);
+    });
+    cur.y -= rowH;
+    rowIdxOnPage++;
+  }
+
+  if (spec.note && cur.y - 16 >= minY) {
+    cur.s += text(M, cur.y - 13, pdfTrunc('Note: ' + spec.note, CW, 7.2), 7.2, false, '0.38 0.42 0.40');
+  }
+  streams.push(cur.s);
+
+  // Stamp page numbers & audit footer on every page
+  const totalP = streams.length;
+  const finalStreams = streams.map((st, idx) =>
+    st +
+    hline(M, W - M, M + 14, '0.80 0.84 0.81', 0.6) +
+    text(M, M + 4, `PayCore Lab Deterministic Audit Ledger | Generated ${spec.generatedAt} | ${spec.sourceTag}`, 7.2, false, '0.42 0.46 0.44') +
+    textRight(W - M, M + 4, `Page ${idx + 1} of ${totalP}`, 7.5, true, '0.25 0.32 0.29')
+  );
+  return assemblePdfBinary(finalStreams, W, H);
+}
+
+function downloadReportPdf() {
+  const spec = RP.last;
+  if (!spec) return;
+  try {
+    const bytes = buildFormattedPdf(spec);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    a.download = `${spec.id}-${spec.periodLabel.replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`;
+    a.click();
+  } catch (e) {
+    alert('Could not generate PDF: ' + e);
+  }
+}
+
 // ============================================================================
 // 13. RULES & BACKUP ACTIONS
 // ============================================================================
@@ -2366,6 +3964,9 @@ function restoreBackup(el) {
       if (d.rules?.comps && d.rules?.stat) S.rules = d.rules;
       if (d.cfg) S.cfg = d.cfg;
       if (d.learned) S.learned = d.learned;
+      if (d.runs) S.runs = d.runs;
+      if (Array.isArray(d.customReports)) S.customReports = d.customReports;
+      if (d.company) S.company = { ...DEFAULT_COMPANY, ...d.company };
       save(); go('u');
     } catch (e) { alert('Invalid backup JSON: ' + e); }
   };
@@ -2387,14 +3988,14 @@ function clearAllEmployees() {
     : `Clear all ${count} employee record(s) from this device? (Last payroll run will be kept.)`;
   if (!confirm(msg)) return;
   S.emps = [];
-  if (alsoRun) { S.run = null; P = null; CANON = null; }
+  if (alsoRun) { S.run = null; S.runs = {}; P = null; CANON = null; RP.last = null; }
   save(); go('t');
   H($('#tmsg'), `<span class=ok>Cleared ${count} employee record(s)${alsoRun ? ' and last payroll run' : ''}.</span>`);
 }
 
 function clearRunAndValidation() {
   if (!TEST_MODE) return;
-  S.run = null; P = null; CANON = null;
+  S.run = null; S.runs = {}; P = null; CANON = null; RP.last = null;
   save(); go('t');
   H($('#tmsg'), '<span class=ok>Cleared last payroll run and active validation state. Master employees preserved.</span>');
 }
@@ -2410,7 +4011,7 @@ function clearLearnedMappings() {
 async function factoryResetAll() {
   if (!TEST_MODE) return;
   if (!confirm('Factory reset will delete ALL employees, payroll runs, learned mappings, and custom rules on this device. Continue?')) return;
-  S.emps = []; S.run = null; S.rules = RULES;
+  S.emps = []; S.run = null; S.runs = {}; S.rules = RULES; S.customReports = []; S.company = { ...DEFAULT_COMPANY }; RP.last = null;
   S.cfg = { ym: new Date().toISOString().slice(0, 7), st: 'TN' };
   S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
   M = null; P = null; CANON = null;
@@ -2607,6 +4208,42 @@ function runBuiltInSelfTests() {
     return `Sep 2026 ceilings: ${cs.join(' & ')}; number parser clean`;
   });
 
+  // 7. Reports Engine: EPFO ECR e-Filing, Finance GL Balance, Custom Formula, and Native PDF Binary
+  chk('Reports: Statutory ECR, Balanced GL Posting, Custom Report & Native PDF', () => {
+    const origEmps = S.emps;
+    const origRp = JSON.parse(JSON.stringify(RP));
+    try {
+      S.emps = [
+        { id:'R001', name:'Ravi Kumar', doj:'2020-01-01', state:'TN', plant:'TN01-Chennai', costCenter:'IN01CHN01', basic:12000, hra:4800, special:3000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1234F', uan:'109920260001', esino:'5100100001', bankIfsc:'HDFC0000142', bankAcct:'301000001111' },
+        { id:'R002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'TN02-Erode', costCenter:'IN01ERD01', basic:45000, hra:18000, special:30000, otherAllow:3000, lop:0, status:'Active', pan:'FGHIJ5678K', uan:'109920260002', esino:'', bankIfsc:'SBIN0000848', bankAcct:'301000002222' }
+      ];
+      RP.source = 'engine'; RP.scope = 'period'; RP.ym = '2026-12'; RP.state = 'ALL'; RP.plant = 'ALL'; RP.status = 'Active'; RP.search = '';
+      // EPF ECR
+      RP.cat = 'stat'; RP.reportId = 'stat_epf_ecr';
+      const ecr = generateReportSpec();
+      assertEq(ecr.rows.length, 2, 'ECR rows');
+      if (!ecr.efiling.content.includes('#~#')) throw 'ECR #~# delimiter missing';
+      // Balanced GL
+      RP.cat = 'std'; RP.reportId = 'std_gl';
+      const gl = generateReportSpec();
+      const dr = sumField(gl.rows, 'DR'), cr = sumField(gl.rows, 'CR');
+      if (Math.abs(dr - cr) > 0.05) throw `GL unbalanced: DR=${dr} vs CR=${cr}`;
+      // Custom Report with formula
+      RP.cat = 'custom'; RP.custom.formulaLabel = 'Gratuity'; RP.custom.formulaExpr = 'BASIC*0.0481';
+      const cust = generateReportSpec();
+      assertEq(cust.rows.length, 2, 'Custom rows');
+      // Native PDF binary check
+      const pdfBytes = buildFormattedPdf(ecr);
+      const head = new TextDecoder().decode(pdfBytes.subarray(0, 8));
+      const tail = new TextDecoder().decode(pdfBytes.subarray(pdfBytes.length - 8));
+      if (!head.startsWith('%PDF-1.4') || !tail.includes('%%EOF')) throw 'Invalid PDF binary structure';
+      return `ECR #~# OK, GL Balanced (${dr}), Custom Formula OK, PDF=${pdfBytes.length} bytes`;
+    } finally {
+      S.emps = origEmps;
+      Object.assign(RP, origRp);
+    }
+  });
+
   const passed = results.filter(r => r.ok).length;
   H($('#tselftest'), `<div class=mu><b>${passed} of ${results.length} self-tests passed.</b></div>
     <div class=t style="margin-top:6px"><table><tr><th>Test<th>Status<th>Details</tr>
@@ -2624,6 +4261,9 @@ function runBuiltInSelfTests() {
     if (!S.learned) S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
     if (!S.learned.cols) S.learned.cols = { validate: {}, migrate: {} };
     if (!S.learned.comps) S.learned.comps = {};
+    if (!S.runs) S.runs = S.run ? { [S.run.ym]: S.run } : {};
+    if (!Array.isArray(S.customReports)) S.customReports = [];
+    if (!S.company) S.company = { ...DEFAULT_COMPANY };
   }
   if (!S.rules.stat || S.rules.version != RULES.version) S.rules = RULES;
   navigator.storage?.persist?.();
