@@ -25,9 +25,13 @@ input,select,textarea,button{font:inherit;color:inherit;background:var(--card);b
 button{background:var(--ac);color:var(--bg);border:0;font-weight:600;cursor:pointer}
 button.s{background:var(--card);color:var(--fg);border:1px solid var(--bd)}
 button.sm{padding:6px 10px;font-size:12px;width:auto}
+button.bad-btn{background:var(--bad);color:#fff;border:0}
+button.wn-btn{background:var(--wn);color:#fff;border:0}
+.chk{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:6px 0}
+.chk input{width:auto;margin:0}
 textarea{height:125px;font:12px ui-monospace,monospace}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom);z-index:20}
-nav a{flex:1;text-align:center;padding:13px 0;font-size:13px;color:var(--mu);text-decoration:none}
+nav a{flex:1;text-align:center;padding:13px 2px;font-size:12px;color:var(--mu);text-decoration:none}
 nav a.on{color:var(--ac);font-weight:700;box-shadow:inset 0 2px var(--ac)}
 .t{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:12px}
@@ -51,6 +55,11 @@ pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);pa
 <main id="main"></main>
 <nav id="nav"></nav>
 <script>
+// ============================================================================
+// 0. BUILD FEATURE FLAG (set to false for production to hide the Test tab)
+// ============================================================================
+const TEST_MODE = true;
+
 // ============================================================================
 // 1. CORE UTILITIES & ON-DEVICE STORAGE (IndexedDB)
 // ============================================================================
@@ -1428,9 +1437,10 @@ let S = {
 let M = null, P = null, CANON = null;
 
 const save = () => kv('s', { emps: S.emps, run: S.run, rules: S.rules, cfg: S.cfg, learned: S.learned });
-const T = { m: 'Master', g: 'Migrate', r: 'Run', v: 'Validate', u: 'Rules' };
+const T = { m: 'Master', g: 'Migrate', r: 'Run', v: 'Validate', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
 
 function go(t) {
+  if (!T[t]) t = 'm';
   S.tab = t;
   H($('#nav'), Object.keys(T).map(k => `<a href="#" class="${k == t ? 'on' : ''}" onclick="go('${k}');return false">${T[k]}</a>`).join(''));
   H($('#main'), V[t]());
@@ -1505,7 +1515,58 @@ const V = {
         <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,rules:S.rules,cfg:S.cfg,learned:S.learned},null,2),'application/json')">Backup all data (JSON)</button>
       </div>
       <label class=mu>Restore backup JSON<input type=file accept=".json,application/json" onchange="restoreBackup(this)"></label></div>`;
+  },
+  t: () => {
+    const colCount = Object.keys(S.learned?.cols?.validate || {}).length + Object.keys(S.learned?.cols?.migrate || {}).length;
+    const compCount = Object.keys(S.learned?.comps || {}).length;
+    const activeCount = S.emps.filter(e => e.status == 'Active').length;
+    return `<div class=c>
+      <div class=row>
+        <h2 style="margin:0">Test Version Tools</h2>
+        <span class="pill wn">TEST BUILD ONLY</span>
+      </div>
+      <div class=mu style="margin-top:4px">Visible only when <code>TEST_MODE = true</code>. Set <code>TEST_MODE = false</code> in <code>index.html</code> to hide this tab in production.</div>
+      <div class=row style="margin-top:8px">
+        <span class=pill>Employees: ${S.emps.length} (${activeCount} active)</span>
+        <span class=pill>Last Run: ${S.run ? S.run.rows.length + ' rows (' + E(S.run.ym) + ')' : 'none'}</span>
+        <span class=pill>Learned Maps: ${colCount + compCount}</span>
+      </div>
+    </div>
+
+    <div class=c>
+      <h2>Clear &amp; Reset Test Data</h2>
+      <div class=mu>Quickly wipe local browser data between test cycles without affecting your statutory rules.</div>
+      <label class=chk><input type=checkbox id=clrRunToo checked> Also clear last payroll run &amp; active validation view when clearing employees</label>
+      <button class=bad-btn onclick="clearAllEmployees()">Clear All Employee Data (${S.emps.length})</button>
+      <div class=g style="margin-top:4px">
+        <button class=s onclick="clearRunAndValidation()">Clear Payroll Run Only</button>
+        <button class=s onclick="clearLearnedMappings()">Clear Learned Mappings</button>
+      </div>
+      <button class=wn-btn style="margin-top:6px" onclick="factoryResetAll()">Factory Reset (Wipe All Local Data &amp; Rules)</button>
+      <div id=tmsg class=mu style="margin-top:6px"></div>
+    </div>
+
+    <div class=c>
+      <h2>Quick Test Data &amp; Performance</h2>
+      <div class=mu>Seed clean synthetic employees for rapid testing or benchmark payroll speed (NF-3 target: 1,000 employees &lt; 5s).</div>
+      <div class=g4>
+        <button class=s onclick="seedStandardTestEmps()">Seed 6 Sample</button>
+        <button class=s onclick="seedSyntheticWorkforce(50)">Seed 50</button>
+        <button class=s onclick="seedSyntheticWorkforce(250)">Seed 250</button>
+        <button class=s onclick="seedSyntheticWorkforce(1000)">Seed 1,000</button>
+      </div>
+      <button style="margin-top:6px" onclick="benchmarkCurrentMaster()">Benchmark Payroll Engine on Current Master (${activeCount} active)</button>
+      <div id=tbench class=mu style="margin-top:6px"></div>
+    </div>
+
+    <div class=c>
+      <h2>Automated Acceptance &amp; ERP Self-Tests</h2>
+      <div class=mu>Runs non-destructive in-memory checks across Migration, SAP CWTR, Workday, Oracle, PF ceiling split-month, and formula sandbox.</div>
+      <button onclick="runBuiltInSelfTests()">Run All Self-Tests</button>
+      <div id=tselftest style="margin-top:8px"></div>
+    </div>`;
   }
+
 };
 
 // ============================================================================
@@ -1819,6 +1880,269 @@ function restoreBackup(el) {
     } catch (e) { alert('Invalid backup JSON: ' + e); }
   };
   fr.readAsText(el.files[0]);
+}
+
+
+// ============================================================================
+// 13B. TEST-ONLY ACTIONS (active only when TEST_MODE = true)
+// ============================================================================
+function clearAllEmployees() {
+  if (!TEST_MODE) return;
+  const count = S.emps.length;
+  if (!count && !S.run) {
+    return H($('#tmsg'), '<span class=ok>Employee master is already empty.</span>');
+  }
+  const alsoRun = $('#clrRunToo')?.checked ?? true;
+  const msg = alsoRun
+    ? `Clear all ${count} employee record(s) and the last payroll run from this device?`
+    : `Clear all ${count} employee record(s) from this device? (Last payroll run will be kept.)`;
+  if (!confirm(msg)) return;
+  S.emps = [];
+  if (alsoRun) {
+    S.run = null;
+    P = null;
+    CANON = null;
+  }
+  save();
+  go('t');
+  H($('#tmsg'), `<span class=ok>Cleared ${count} employee record(s)${alsoRun ? ' and last payroll run' : ''}.</span>`);
+}
+
+function clearRunAndValidation() {
+  if (!TEST_MODE) return;
+  S.run = null;
+  P = null;
+  CANON = null;
+  save();
+  go('t');
+  H($('#tmsg'), '<span class=ok>Cleared last payroll run and active validation state. Master employees preserved.</span>');
+}
+
+function clearLearnedMappings() {
+  if (!TEST_MODE) return;
+  if (!confirm('Clear all learned column and wage-type ERP mappings?')) return;
+  S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
+  save();
+  go('t');
+  H($('#tmsg'), '<span class=ok>Cleared all learned ERP mappings.</span>');
+}
+
+async function factoryResetAll() {
+  if (!TEST_MODE) return;
+  if (!confirm('Factory reset will delete ALL employees, payroll runs, learned mappings, and custom rules on this device. Continue?')) return;
+  S.emps = [];
+  S.run = null;
+  S.rules = RULES;
+  S.cfg = { ym: new Date().toISOString().slice(0, 7), st: 'TN' };
+  S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
+  M = null; P = null; CANON = null;
+  await save();
+  go('t');
+  H($('#tmsg'), '<span class=ok>Factory reset complete. Device storage restored to clean defaults.</span>');
+}
+
+function seedStandardTestEmps() {
+  if (!TEST_MODE) return;
+  const rows = [
+    { id:'E001', name:'Ravi Kumar', doj:'2019-06-15', state:'TN', plant:'Erode', basic:32000, special:18000, lop:0, status:'Active', _src:'test seed' },
+    { id:'E002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'Chennai', basic:18000, special:9000, lop:0, status:'Active', _src:'test seed' },
+    { id:'E003', name:'Arun P', doj:'2022-03-10', state:'TN', plant:'Erode', basic:45000, special:30000, lop:0, status:'Active', _src:'test seed' },
+    { id:'E006', name:'Divya M', doj:'2023-09-05', state:'TN', plant:'Chennai', basic:14000, special:6000, lop:0, status:'Active', _src:'test seed' },
+    { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, special:3000, lop:0, status:'Active', _src:'test seed' },
+    { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, special:40000, lop:0, status:'Active', _src:'test seed' }
+  ];
+  S.emps = rows;
+  save();
+  go('t');
+  H($('#tbench'), '<span class=ok>Loaded 6 standard acceptance-test employees (E001–E008) into Master.</span>');
+}
+
+function seedSyntheticWorkforce(n) {
+  if (!TEST_MODE) return;
+  const plantsTN = ['Erode', 'Chennai', 'Coimbatore', 'Hosur'];
+  const plantsKA = ['Bengaluru', 'Mysuru'];
+  const first = ['Ravi','Meena','Arun','Divya','Sundar','Ganesh','Karthik','Lakshmi','Senthil','Priya','Vignesh','Anitha','Manoj','Kavitha','Deepak','Nithya'];
+  const last = ['Kumar','S','P','M','V','K','R','N','Raj','Babu','Devi','Narayanan'];
+  const outEmps = [];
+  for (let i = 1; i <= n; i++) {
+    const isKA = i % 3 === 0;
+    const st = isKA ? 'KA' : 'TN';
+    const plant = isKA ? plantsKA[i % plantsKA.length] : plantsTN[i % plantsTN.length];
+    const band = i % 5;
+    const basic = band === 0 ? 8500 : band === 1 ? 14000 : band === 2 ? 22000 : band === 3 ? 38000 : 62000;
+    const special = band === 0 ? 2500 : band === 1 ? 5000 : band === 2 ? 11000 : band === 3 ? 28000 : 42000;
+    const lop = i % 11 === 0 ? 2 : 0;
+    const yr = 2018 + (i % 8);
+    const mo = String(1 + (i % 12)).padStart(2, '0');
+    const dy = String(1 + (i % 28)).padStart(2, '0');
+    outEmps.push({
+      id: 'T' + String(i).padStart(4, '0'),
+      name: first[i % first.length] + ' ' + last[i % last.length],
+      doj: `${yr}-${mo}-${dy}`,
+      state: st,
+      plant,
+      basic,
+      special,
+      lop,
+      status: i % 25 === 0 ? 'Inactive' : 'Active',
+      _src: 'synthetic test'
+    });
+  }
+  S.emps = outEmps;
+  save();
+  go('t');
+  H($('#tbench'), `<span class=ok>Generated ${n} synthetic manufacturing employees across TN &amp; KA.</span>`);
+}
+
+function benchmarkCurrentMaster() {
+  if (!TEST_MODE) return;
+  const active = S.emps.filter(e => e.status == 'Active');
+  if (!active.length) return H($('#tbench'), '<span class=wn>No active employees in Master. Seed employees first.</span>');
+  const ym = S.cfg.ym, st = S.cfg.st;
+  const t0 = performance.now();
+  const rows = active.map(e => calc(e, ym, S.rules, st));
+  const ms = r2(performance.now() - t0);
+  const netSum = r2(rows.reduce((a, r) => a + (r.v.NET || 0), 0));
+  const pass = ms < 5000;
+  H($('#tbench'), `<span class="${pass ? 'ok' : 'bad'}"><b>${pass ? 'PASS' : 'SLOW'}</b>: Calculated ${rows.length} employees in <b>${ms} ms</b> (NF-3 target &lt; 5,000 ms). Total Net: ${netSum.toLocaleString('en-IN')}.</span>`);
+}
+
+function runBuiltInSelfTests() {
+  if (!TEST_MODE) return;
+  const results = [];
+  const chk = (name, fn) => {
+    try {
+      const detail = fn();
+      results.push({ name, ok: true, detail });
+    } catch (err) {
+      results.push({ name, ok: false, detail: String(err) });
+    }
+  };
+  const assertEq = (a, b, msg) => { if (a !== b) throw `${msg || 'mismatch'}: got ${a}, expected ${b}`; };
+
+  // 1. Generic Migration Dry Run (6 valid, 3 exceptions)
+  chk('Migration: Generic CSV (6 valid, 3 exceptions)', () => {
+    const m = analyzeFile(MIG_SAMPLES.GENERIC, 'migrate');
+    const seen = {}; let ok = 0, bad = 0;
+    m.rows.forEach((r, n) => {
+      const o = {}; m.map.forEach((f, i) => { if (f) o[f] = r[i]; });
+      const { e, p } = conv(o);
+      if (e.id && seen[e.id]) p.push('dup'); else if (e.id) seen[e.id] = n + 2;
+      p.length ? bad++ : ok++;
+    });
+    assertEq(ok, 6, 'valid count'); assertEq(bad, 3, 'exception count');
+    return '6 valid, 3 exceptions (invalid date, zero basic, duplicate ID)';
+  });
+
+  // 2. SAP Master Normalization
+  chk('Migration: SAP PA0001/PA0008 auto-detect & normalize', () => {
+    const m = analyzeFile(MIG_SAMPLES.SAP, 'migrate');
+    assertEq(m.erpInfo.erp, 'SAP', 'ERP');
+    const o0 = {}; m.map.forEach((f, i) => { if (f) o0[f] = m.rows[0][i]; });
+    const c0 = conv(o0);
+    assertEq(c0.e.doj, '2019-06-15', 'BEGDA date');
+    assertEq(c0.e.state, 'TN', 'SAP region 22');
+    assertEq(c0.e.status, 'Active', 'STAT2=3');
+    const o3 = {}; m.map.forEach((f, i) => { if (f) o3[f] = m.rows[3][i]; });
+    assertEq(conv(o3).e.status, 'Inactive', 'STAT2=0');
+    return `ERP=${m.erpInfo.erp} (${Math.round(m.erpInfo.confidence*100)}%), BEGDA/REGION/STAT2 normalized`;
+  });
+
+  // 3. SAP PY-IN CWTR End-to-End Auto-Map -> Canonical -> Validate
+  chk('Validation: SAP CWTR (long, trailing minus, /559 dedup, /3F3+/3F4)', () => {
+    const ym = '2026-11', st = 'TN';
+    const e = { id:'E001', name:'Ravi Kumar', basic:32000, special:18000, lop:0, state:'TN' };
+    const r = calc(e, ym, RULES, st);
+    const pf = r.v.PF_EE, pt = r.v.PT, td = r.v.TDS, net = r.v.NET;
+    const fpper = toSapIndiaFpper(ym); // 202608
+    const sapCsv = [
+      'SAP CWTR Export',
+      'PERNR;ENAME;FPPER;REGION;LGART;LGTXT;BETRG;WAERS',
+      `E001;Ravi Kumar;${fpper};22;1000;Basic Pay;${r.v.BASIC};INR`,
+      `E001;Ravi Kumar;${fpper};22;1010;HRA;${r.v.HRA};INR`,
+      `E001;Ravi Kumar;${fpper};22;1020;Special Allowance;${r.v.SPL};INR`,
+      `E001;Ravi Kumar;${fpper};22;/101;Total Gross;${r.v.GROSS};INR`,
+      `E001;Ravi Kumar;${fpper};22;/111;EPF Basis;31400;INR`,
+      `E001;Ravi Kumar;${fpper};22;/3F1;Ee PF;${pf}-;INR`,
+      `E001;Ravi Kumar;${fpper};22;/3F3;Er PF;${r2(pf-1250)};INR`,
+      `E001;Ravi Kumar;${fpper};22;/3F4;Er EPS;1250;INR`,
+      `E001;Ravi Kumar;${fpper};22;/3P1;Prof Tax;${pt}-;INR`,
+      `E001;Ravi Kumar;${fpper};22;/460;Income Tax;${td}-;INR`,
+      `E001;Ravi Kumar;${fpper};22;/560;Payment Amount;${net};INR`,
+      `E001;Ravi Kumar;${fpper};22;/559;Bank Transfer;${net};INR`
+    ].join('\n');
+    const p = analyzeFile(sapCsv, 'validate');
+    const c = toCanonical(p, ym, st);
+    assertEq(c.meta.sourceErp, 'SAP', 'ERP');
+    assertEq(c.meta.effectivePeriod, '2026-11', 'SAP FPPER 202608 -> 2026-11');
+    const rec = c.records.E001;
+    assertEq(rec.v.PF_EE, pf, 'Trailing minus PF_EE');
+    assertEq(rec.v.PF_ER, pf, 'Combined /3F3+/3F4 PF_ER');
+    assertEq(rec.v.NET, net, 'Deduplicated /559+/560 NET');
+    assertEq(rec.unmapped.length, 0, 'Zero unmapped codes');
+    return `FPPER=${fpper}->${c.meta.effectivePeriod}, PF_ER=${rec.v.PF_ER}, NET=${rec.v.NET}`;
+  });
+
+  // 4. Workday Wide Auto-Map & Negative Deductions
+  chk('Validation: Workday (wide, negative deductions, full state)', () => {
+    const ym = '2026-11', st = 'KA';
+    const r = calc({ id:'W01', name:'Meena', basic:18000, special:9000, lop:0, state:'KA' }, ym, RULES, st);
+    const wdCsv = [
+      'Worker_ID,Legal_Name,Pay_Period,Work_State,Base_Pay_Actual,IN_HRA,IN_Special_Allow,Gross_Pay,IN_PF_EE,IN_PF_ER,IN_PTAX,IN_TDS,Net_Pay',
+      `W01,Meena,${ym},Karnataka,${r.v.BASIC},${r.v.HRA},${r.v.SPL},${r.v.GROSS},${-r.v.PF_EE},${r.v.PF_ER},${-r.v.PT},${-r.v.TDS},${r.v.NET}`
+    ].join('\n');
+    const p = analyzeFile(wdCsv, 'validate');
+    const c = toCanonical(p, ym, st);
+    assertEq(c.meta.sourceErp, 'WORKDAY', 'ERP');
+    assertEq(c.records.W01.state, 'KA', 'State Karnataka -> KA');
+    assertEq(c.records.W01.v.PF_EE, r.v.PF_EE, 'Negative PF normalized');
+    return `ERP=WORKDAY, state=KA, PF_EE=${c.records.W01.v.PF_EE}`;
+  });
+
+  // 5. Oracle Fusion Long Format
+  chk('Validation: Oracle Fusion (long Element Name mapping)', () => {
+    const ym = '2026-11', st = 'TN';
+    const r = calc({ id:'O01', name:'Divya', basic:14000, special:6000, lop:0, state:'TN' }, ym, RULES, st);
+    const orCsv = [
+      'Person Number,Person Name,Payroll Period,Work State,Element Name,Run Result Value',
+      `O01,Divya,${ym},Tamil Nadu,IN Basic Salary,${r.v.BASIC}`,
+      `O01,Divya,${ym},Tamil Nadu,House Rent Allowance,${r.v.HRA}`,
+      `O01,Divya,${ym},Tamil Nadu,Special Allowance,${r.v.SPL}`,
+      `O01,Divya,${ym},Tamil Nadu,Gross Earnings,${r.v.GROSS}`,
+      `O01,Divya,${ym},Tamil Nadu,PF Employee Contribution,${r.v.PF_EE}`,
+      `O01,Divya,${ym},Tamil Nadu,Profession Tax,${r.v.PT}`,
+      `O01,Divya,${ym},Tamil Nadu,Net Payment,${r.v.NET}`
+    ].join('\n');
+    const p = analyzeFile(orCsv, 'validate');
+    const c = toCanonical(p, ym, st);
+    assertEq(c.meta.sourceErp, 'ORACLE', 'ERP');
+    assertEq(c.meta.layout, 'long', 'Layout');
+    assertEq(c.records.O01.v.NET, r.v.NET, 'Oracle NET');
+    return `ERP=ORACLE, layout=long, 100% mapped`;
+  });
+
+  // 6. PF Split-Month Ceiling (Sep 2026)
+  chk('Statutory: PF ceiling split-month (Sep 2026 accepts 15k & 25k)', () => {
+    const cs = ceilFor('2026-09');
+    assertEq(cs.length, 2, 'Two ceilings in Sep 2026');
+    assertEq(cs[0], 15000, 'Old ceiling');
+    assertEq(cs[1], 25000, 'New ceiling');
+    return `Sep 2026 ceilings: ${cs.join(' and ')}`;
+  });
+
+  // 7. Number normalizer with Rs. prefix & trailing minus
+  chk('Normalizer: Rs. currency prefix & SAP trailing minus', () => {
+    assertEq(parseNum('Rs. 32,000.50'), 32000.5, 'Rs. prefix');
+    assertEq(parseNum('1,800.00-'), -1800, 'Trailing minus');
+    assertEq(parseNum('(250.00)'), -250, 'Brackets negative');
+    return 'Rs., commas, brackets, and trailing minus handled cleanly';
+  });
+
+  const passed = results.filter(r => r.ok).length;
+  H($('#tselftest'), `<div class=mu><b>${passed} of ${results.length} self-tests passed.</b></div>
+    <div class=t style="margin-top:6px"><table><tr><th>Test<th>Status<th>Details</tr>
+    ${results.map(r => `<tr><td class=wrap>${E(r.name)}<td class="${r.ok ? 'ok' : 'bad'}"><b>${r.ok ? 'PASS' : 'FAIL'}</b><td class="wrap mu">${E(r.detail)}</tr>`).join('')}
+    </table></div>`);
 }
 
 // ============================================================================

@@ -14,3 +14,8 @@ Offline-first India Payroll Engine, Multi-ERP Migration Studio, and Automated Pa
 2. Open **Settings -> Pages** in GitHub.
 3. Under **Build and deployment -> Source**, select **GitHub Actions**.
 4. The workflow in `.github/workflows/deploy.yml` publishes automatically on every push to `main`.
+
+## Test-Only Tab (`TEST_MODE`)
+- The app includes a separate **Test** tab enabled by `const TEST_MODE = true;` at the top of `index.html`.
+- Includes **Clear All Employee Data**, **Clear Payroll Run**, **Clear Learned Mappings**, **Factory Reset**, synthetic workforce generators (`6` / `50` / `250` / `1,000` employees), an NF-3 payroll speed benchmark, and an in-browser self-test runner.
+- Set `const TEST_MODE = false;` in `index.html` to completely hide the **Test** tab for production builds.
