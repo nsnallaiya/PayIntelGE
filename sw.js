@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paycore-lab-v7';
+const CACHE_NAME = 'paycore-lab-v8.1';
 const ASSETS = [
   './',
   './index.html',
@@ -24,20 +24,18 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Network-First with Offline Cache Fallback: ensures GitHub Pages updates appear immediately
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200 && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

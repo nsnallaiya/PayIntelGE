@@ -87,15 +87,27 @@ pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);pa
 .radar.clean{border-left-color:var(--ok)}
 .mgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:6px 0}
 @media(max-width:560px){.mgrid{grid-template-columns:repeat(3,1fr)}}
+
+.appbar{background:var(--card);border-bottom:1px solid var(--bd);padding:8px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;max-width:940px;margin:0 auto}
+.appbar .brand{font-weight:700;font-size:14.5px;color:var(--ac);display:flex;align-items:center;gap:6px}
+.tax-cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.tax-box{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--bg)}
+.tax-box.win{border:2px solid var(--ok);background:var(--ac2)}
+@media(max-width:600px){.tax-cmp{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
+<header class="appbar no-print">
+  <div class=brand>PayCore Lab <span class="pill ok">v8.1</span></div>
+  <div class=mu>India Statutory Tax &middot; Retro &middot; Time &middot; PA03 &middot; Offline</div>
+</header>
 <main id="main"></main>
 <nav id="nav"></nav>
 <script>
 // ============================================================================
 // 0. BUILD FEATURE FLAG (set to false for production to hide the Test tab)
 // ============================================================================
+const APP_VERSION = 'v8.1';
 const TEST_MODE = true;
 
 // ============================================================================
@@ -179,7 +191,7 @@ function ev(src, vars, used) {
 }
 
 const RULES = {
-  version: 'IN-2026-12.2',
+  version: 'IN-2026-12.4',
   comps: [
     { c: 'BASIC', f: 'basic*f' },
     { c: 'HRA', f: 'if(hra>0, hra*f, BASIC*0.4)' },
@@ -202,8 +214,24 @@ const RULES = {
     },
     tax: {
       sd: 75000,
-      slabs: [[400000,0],[800000,0.05],[1200000,0.1],[1600000,0.15],[2000000,0.2],[2400000,0.25],[1e12,0.3]],
-      rebate: 60000, rebLim: 1200000, cess: 0.04
+      slabs: [[400000,0],[800000,0.05],[1200000,0.10],[1600000,0.15],[2000000,0.20],[2400000,0.25],[1e12,0.30]],
+      rebate: 60000, rebLim: 1200000, cess: 0.04,
+      npsErCapNew: 0.14,
+      surchargeNew: [[5000000,0],[10000000,0.10],[20000000,0.15],[1e12,0.25]],
+      old: {
+        sd: 50000,
+        slabsGen: [[250000,0],[500000,0.05],[1000000,0.20],[1e12,0.30]],
+        slabsSr:  [[300000,0],[500000,0.05],[1000000,0.20],[1e12,0.30]],
+        slabsSsr: [[500000,0],[1000000,0.20],[1e12,0.30]],
+        rebate: 12500, rebLim: 500000,
+        cap80C: 150000, cap80CCD1B: 50000, cap80D: 100000, cap24B: 200000,
+        ceaPerChildMonth: 3000, hostelPerChildMonth: 9000, maxChildren: 2,
+        npsErCapOld: 0.10,
+        surchargeOld: [[5000000,0],[10000000,0.10],[20000000,0.15],[50000000,0.25],[1e12,0.37]]
+      },
+      sec206aa: { enabled: true, rate: 0.20 },
+      ytdProjection: true,
+      autoIncludePfIn80C: true
     }
   }
 };
@@ -233,19 +261,299 @@ function ptFor(st, ym, g, old) {
   const a = slab(T.t, g);
   return [ym.slice(5) == '02' && a > 0 && T.feb ? T.feb : a];
 }
-function tds(g) {
-  const T = ST().tax;
-  const ti = Math.max(0, g * 12 - T.sd);
+function isValidPan(pan) {
+  return /^[A-Z]{5}\d{4}[A-Z]$/.test(String(pan || '').trim().toUpperCase());
+}
+
+const METRO_8_REGEX = /mumbai|delhi|chennai|kolkata|bengaluru|bangalore|hyderabad|pune|ahmedabad/i;
+
+function getTaxDecl(emp) {
+  const saved = (emp && S?.taxDecl?.[emp.id]) || {};
+  const autoMetro = saved.metro !== undefined ? !!saved.metro : METRO_8_REGEX.test(emp?.plant || '');
+  return {
+    regime: (saved.regime || emp?.taxRegime || 'NEW').toUpperCase() === 'OLD' ? 'OLD' : 'NEW',
+    ageCat: saved.ageCat || 'GEN', // GEN (<60) | SR (60-79) | SSR (80+)
+    metro: autoMetro,
+    annualRentPaid: Math.max(0, +saved.annualRentPaid || 0),
+    landlordPan: String(saved.landlordPan || '').trim().toUpperCase(),
+    landlordRelation: String(saved.landlordRelation || '').trim(),
+    mealVouchers: Math.max(0, +saved.mealVouchers || 0),        // Income-tax Rules 2026: Rs 200/meal exempt in BOTH Old & New regimes
+    taxablePerquisites: Math.max(0, +saved.taxablePerquisites || 0), // Rule 15 Motor Car / perquisites taxable in BOTH regimes
+    ceaChildren: Math.min(2, Math.max(0, parseInt(saved.ceaChildren || 0, 10) || 0)), // Rs 3,000/mo/child (max 2) Old Regime
+    hostelChildren: Math.min(2, Math.max(0, parseInt(saved.hostelChildren || 0, 10) || 0)), // Rs 9,000/mo/child (max 2) Old Regime
+    sec80C: Math.max(0, +saved.sec80C || 0),
+    autoIncludePf80C: saved.autoIncludePf80C !== undefined ? !!saved.autoIncludePf80C : true,
+    sec80CCD1B: Math.max(0, +saved.sec80CCD1B || 0),
+    sec80CCD2: Math.max(0, +saved.sec80CCD2 || 0),
+    sec80D: Math.max(0, +saved.sec80D || 0),
+    sec24B: Math.max(0, +saved.sec24B || 0),
+    otherExempt: Math.max(0, +saved.otherExempt || 0),
+    prevEmpIncome: Math.max(0, +saved.prevEmpIncome || 0),
+    prevEmpTds: Math.max(0, +saved.prevEmpTds || 0)
+  };
+}
+
+function computeSlabTax(ti, slabs) {
   let tax = 0, p = 0;
-  for (const [l, r] of T.slabs) {
+  for (const [l, r] of slabs) {
     if (ti > p) tax += (Math.min(ti, l) - p) * r;
     p = l;
   }
-  tax = ti <= T.rebLim ? Math.max(0, tax - T.rebate) : Math.min(tax, ti - T.rebLim);
-  return r2(tax * (1 + T.cess) / 12);
+  return r2(tax);
 }
-function expect(b, g, ym, st) {
+
+function computeSurchargeWithRelief(ti, baseTax, surSlabs, slabsForBase) {
+  if (!(ti > 0) || !(baseTax > 0) || !surSlabs?.length) {
+    return { rate: 0, rawSurcharge: 0, marginalRelief: 0, surcharge: 0 };
+  }
+  let idx = surSlabs.findIndex(r => ti <= r[0]);
+  if (idx < 0) idx = surSlabs.length - 1;
+  const rate = surSlabs[idx][1] || 0;
+  if (rate <= 0 || idx === 0) {
+    return { rate: 0, rawSurcharge: 0, marginalRelief: 0, surcharge: 0 };
+  }
+  const prevThresh = surSlabs[idx - 1][0];
+  const prevRate = surSlabs[idx - 1][1] || 0;
+  const baseAtPrev = computeSlabTax(prevThresh, slabsForBase);
+  const taxAtPrev = r2(baseAtPrev * (1 + prevRate));
+  const rawSurcharge = r2(baseTax * rate);
+  const rawTotal = r2(baseTax + rawSurcharge);
+  const maxAllowed = r2(taxAtPrev + (ti - prevThresh));
+  const cappedTotal = Math.min(rawTotal, maxAllowed);
+  const surcharge = Math.max(0, r2(cappedTotal - baseTax));
+  const marginalRelief = Math.max(0, r2(rawTotal - cappedTotal));
+  return { rate, rawSurcharge, marginalRelief, surcharge };
+}
+
+// Complete India Statutory Personal Income Tax Engine (FY 2026-27: New & Old Regimes,
+// HRA 10(13A), 80C/80CCD(1B)/80CCD(2)/80D/24(b)/PT 16(iii), 87A + Marginal Relief,
+// Surcharge + Marginal Relief, 4% Cess, Form 12B, Sec 89(1), Sec 206AA 20% No-PAN)
+function calcIncomeTaxBreakdown(opts = {}) {
+  const T = opts.taxRules || ST().tax;
+  const TO = T.old || RULES.stat.tax.old;
+  const decl = opts.decl || {};
+  const regime = (opts.regime || decl.regime || 'NEW').toUpperCase() === 'OLD' ? 'OLD' : 'NEW';
+  const ageCat = decl.ageCat || 'GEN';
+  const annualGross = Math.max(0, r2(+opts.annualGross || 0));
+  const annualBasic = Math.max(0, r2(+opts.annualBasic || 0));
+  const annualHra = Math.max(0, r2(+opts.annualHra || 0));
+  const annualPfEe = Math.max(0, r2(+opts.annualPfEe || 0));
+  const annualPt = Math.max(0, r2(+opts.annualPt || 0));
+  const prevEmpIncome = Math.max(0, r2(+decl.prevEmpIncome || 0));
+  const prevEmpTds = Math.max(0, r2(+decl.prevEmpTds || 0));
+  const taxablePerquisites = Math.max(0, r2(+decl.taxablePerquisites || 0));
+  const totalGrossSalary = r2(annualGross + taxablePerquisites + prevEmpIncome);
+
+  // Income-tax Rules 2026: Employer-provided meal vouchers (Rs 200/meal) exempt in BOTH Old & New regimes
+  const mealExempt = Math.max(0, r2(Math.min(totalGrossSalary, +decl.mealVouchers || 0)));
+  let stdDed = 0, hraExempt = 0, ceaHostelExempt = 0, ptDed = 0;
+  let sec80C = 0, sec80CCD1B = 0, sec80CCD2 = 0, sec80D = 0, sec24B = 0, otherExempt = 0;
+  let activeSlabs = T.slabs, activeSurSlabs = T.surchargeNew || RULES.stat.tax.surchargeNew;
+  let rebate87A = 0, rebateMarginalRelief = 0, taxAfterRebate = 0;
+  const landlordPanMissing = !!(regime === 'OLD' && (+decl.annualRentPaid || 0) > 100000 && !isValidPan(decl.landlordPan));
+
+  if (regime === 'NEW') {
+    stdDed = r2(Math.min(Math.max(0, totalGrossSalary - mealExempt), T.sd ?? 75000));
+    const npsCap = r2(annualBasic * (T.npsErCapNew ?? 0.14));
+    sec80CCD2 = r2(Math.min(Math.max(0, +decl.sec80CCD2 || 0), npsCap));
+    activeSlabs = T.slabs;
+    activeSurSlabs = T.surchargeNew || RULES.stat.tax.surchargeNew;
+  } else {
+    // Old Regime HRA (Rule 279, Income-tax Rules 2026 — 8 metro cities qualify for 50%)
+    const rent = Math.max(0, +decl.annualRentPaid || 0);
+    if (rent > 0 && annualHra > 0 && annualBasic > 0) {
+      const l1 = annualHra;
+      const l2 = Math.max(0, r2(rent - 0.10 * annualBasic));
+      const l3 = r2((decl.metro ? 0.50 : 0.40) * annualBasic);
+      hraExempt = r2(Math.min(l1, l2, l3));
+    }
+    // Revised 2026 Allowances (Old Regime): Children Education Rs 3,000/mo/child & Hostel Rs 9,000/mo/child (max 2 children)
+    const maxCh = TO.maxChildren ?? 2;
+    const ceaCh = Math.min(maxCh, Math.max(0, parseInt(decl.ceaChildren || 0, 10) || 0));
+    const hosCh = Math.min(maxCh, Math.max(0, parseInt(decl.hostelChildren || 0, 10) || 0));
+    ceaHostelExempt = r2(ceaCh * (TO.ceaPerChildMonth ?? 3000) * 12 + hosCh * (TO.hostelPerChildMonth ?? 9000) * 12);
+
+    stdDed = r2(Math.min(Math.max(0, totalGrossSalary - hraExempt - mealExempt - ceaHostelExempt), TO.sd ?? 50000));
+    ptDed = r2(Math.min(annualPt, 5000));
+    const inclPf = (decl.autoIncludePf80C !== false) && (T.autoIncludePfIn80C !== false);
+    const raw80C = Math.max(0, +decl.sec80C || 0) + (inclPf ? annualPfEe : 0);
+    sec80C = r2(Math.min(raw80C, TO.cap80C ?? 150000));
+    sec80CCD1B = r2(Math.min(Math.max(0, +decl.sec80CCD1B || 0), TO.cap80CCD1B ?? 50000));
+    const npsCapOld = r2(annualBasic * (TO.npsErCapOld ?? 0.10));
+    sec80CCD2 = r2(Math.min(Math.max(0, +decl.sec80CCD2 || 0), npsCapOld));
+    sec80D = r2(Math.min(Math.max(0, +decl.sec80D || 0), TO.cap80D ?? 100000));
+    sec24B = r2(Math.min(Math.max(0, +decl.sec24B || 0), TO.cap24B ?? 200000));
+    otherExempt = r2(Math.max(0, +decl.otherExempt || 0));
+    activeSlabs = ageCat === 'SSR' ? TO.slabsSsr : ageCat === 'SR' ? TO.slabsSr : TO.slabsGen;
+    activeSurSlabs = TO.surchargeOld || RULES.stat.tax.old.surchargeOld;
+  }
+
+  const chapter6A = r2(sec80C + sec80CCD1B + sec80CCD2 + sec80D + otherExempt);
+  const totalDeductions = r2(hraExempt + mealExempt + ceaHostelExempt + stdDed + ptDed + sec24B + chapter6A);
+  const taxableIncome = Math.max(0, r2(totalGrossSalary - totalDeductions));
+  const slabTax = computeSlabTax(taxableIncome, activeSlabs);
+
+  if (regime === 'NEW') {
+    if (taxableIncome <= T.rebLim) {
+      rebate87A = r2(Math.min(slabTax, T.rebate));
+      taxAfterRebate = r2(slabTax - rebate87A);
+    } else {
+      const excess = r2(taxableIncome - T.rebLim);
+      taxAfterRebate = r2(Math.min(slabTax, excess));
+      rebateMarginalRelief = r2(Math.max(0, slabTax - taxAfterRebate));
+    }
+  } else {
+    if (taxableIncome <= TO.rebLim) {
+      rebate87A = r2(Math.min(slabTax, TO.rebate));
+      taxAfterRebate = r2(slabTax - rebate87A);
+    } else {
+      taxAfterRebate = slabTax;
+    }
+  }
+
+  const sur = computeSurchargeWithRelief(taxableIncome, taxAfterRebate, activeSurSlabs, activeSlabs);
+  const taxPlusSurcharge = r2(taxAfterRebate + sur.surcharge);
+  const cess = r2(taxPlusSurcharge * (T.cess ?? 0.04));
+  const normalTotalTax = r2(taxPlusSurcharge + cess);
+  const sec89Relief = r2(Math.min(normalTotalTax, Math.max(0, +opts.sec89Relief || 0)));
+  const taxAfter89 = r2(normalTotalTax - sec89Relief);
+
+  const panStr = String(opts.pan ?? '').trim().toUpperCase();
+  const panValid = isValidPan(panStr);
+  const enforce206 = opts.enforce206aa !== undefined ? !!opts.enforce206aa : !!(T.sec206aa?.enabled);
+  const sec206aaApplied = !!(enforce206 && !panValid && taxAfter89 > 0);
+  const sec206aaFloor = sec206aaApplied ? r2(taxableIncome * (T.sec206aa?.rate ?? 0.20)) : 0;
+  const totalAnnualTax = sec206aaApplied ? r2(Math.max(taxAfter89, sec206aaFloor)) : taxAfter89;
+  const netTaxPayable = Math.max(0, r2(totalAnnualTax - prevEmpTds));
+
+  return {
+    regime, ageCat, panValid, sec206aaApplied,
+    annualGross, taxablePerquisites, prevEmpIncome, totalGrossSalary,
+    hraExempt, mealExempt, ceaHostelExempt, stdDed, ptDed, sec24B, landlordPanMissing,
+    sec80C, sec80CCD1B, sec80CCD2, sec80D, otherExempt, chapter6A, totalDeductions,
+    taxableIncome, slabTax, rebate87A, rebateMarginalRelief, taxAfterRebate,
+    surchargeRate: sur.rate, rawSurcharge: sur.rawSurcharge, surchargeMarginalRelief: sur.marginalRelief, surcharge: sur.surcharge,
+    cess, normalTotalTax, sec89Relief, totalAnnualTax, prevEmpTds, netTaxPayable
+  };
+}
+
+function monthIdxInIndiaFy(ym) {
+  const m = Number(String(ym || '2026-04').slice(5, 7)) || 4;
+  return m >= 4 ? (m - 4) : (m + 8); // Apr=0 .. Mar=11
+}
+
+// Section 192 / 392 Monthly TDS with YTD Cumulative Projection + Mid-Year DOJ Handling
+function calcEmployeeMonthlyTds(e, ym, curGross, curBasic, curHra, curPfEe, curPt, st, opts = {}) {
+  const T = ST().tax;
+  const decl = opts.decl || getTaxDecl(e);
+  const fyStart = fyStartOf(ym);
+  const fyStartYm = `${fyStart}-04`;
+  const mIdx = monthIdxInIndiaFy(ym);
+  const remMonthsInclCur = 12 - mIdx;
+
+  // Steady-state monthly fixed pay for remaining months of FY
+  const fixedBasic = +e.basic || 0;
+  const fixedHra = +e.hra > 0 ? +e.hra : r2(fixedBasic * 0.4);
+  const fixedGross = r2(fixedBasic + fixedHra + (+e.special || 0) + (+e.otherAllow || 0));
+  const fixedPfX = expect(fixedBasic, fixedGross, ym, st);
+  const fixedPfEe = e.pfHigher ? fixedPfX.pfHi[0] : fixedPfX.pf[fixedPfX.pf.length - 1];
+  const fixedPt = fixedPfX.pt[fixedPfX.pt.length - 1] || 0;
+
+  // Gather YTD actuals from saved runs earlier in this FY (< ym)
+  let ytdMonths = 0, ytdGross = 0, ytdBasic = 0, ytdHra = 0, ytdPfEe = 0, ytdPt = 0, ytdTds = 0;
+  if (T.ytdProjection !== false && !opts.skipYtd && e?.id && S?.runs) {
+    const priorYms = Object.keys(S.runs).filter(k => k >= fyStartYm && k < ym).sort();
+    for (const pym of priorYms) {
+      const sr = S.runs[pym]?.rows?.find(r => r.id == e.id && !r.err);
+      if (!sr) continue;
+      ytdMonths++;
+      ytdGross = r2(ytdGross + (sr.v?.GROSS || 0));
+      ytdBasic = r2(ytdBasic + (sr.v?.BASIC || 0));
+      ytdHra = r2(ytdHra + (sr.v?.HRA || 0));
+      ytdPfEe = r2(ytdPfEe + (sr.v?.PF_EE || 0));
+      ytdPt = r2(ytdPt + (sr.v?.PT || 0));
+      ytdTds = r2(ytdTds + (sr.v?.TDS || 0));
+    }
+  }
+
+  let projGross, projBasic, projHra, projPfEe, projPt, divisor, mode;
+  const dojYm = e?.doj ? e.doj.slice(0, 7) : '';
+  const joinedThisFy = !!(dojYm && dojYm >= fyStartYm && dojYm <= `${fyStart + 1}-03`);
+  const activeMonthsInFy = joinedThisFy ? Math.max(1, 12 - monthIdxInIndiaFy(dojYm)) : 12;
+
+  if (ytdMonths > 0) {
+    const remFuture = Math.max(0, remMonthsInclCur - 1);
+    projGross = r2(ytdGross + curGross + fixedGross * remFuture);
+    projBasic = r2(ytdBasic + curBasic + fixedBasic * remFuture);
+    projHra = r2(ytdHra + curHra + fixedHra * remFuture);
+    projPfEe = r2(ytdPfEe + curPfEe + fixedPfEe * remFuture);
+    projPt = r2(ytdPt + curPt + fixedPt * remFuture);
+    divisor = remMonthsInclCur;
+    mode = 'YTD_CUMULATIVE';
+  } else {
+    const mult = activeMonthsInFy;
+    const otherMo = Math.max(0, mult - 1);
+    projGross = r2(curGross + fixedGross * otherMo);
+    projBasic = r2(curBasic + fixedBasic * otherMo);
+    projHra = r2(curHra + fixedHra * otherMo);
+    projPfEe = r2(curPfEe + fixedPfEe * otherMo);
+    projPt = r2(curPt + fixedPt * otherMo);
+    divisor = (joinedThisFy && dojYm === ym) ? remMonthsInclCur : mult;
+    mode = joinedThisFy ? 'MID_FY_PROJECTED' : 'ANNUALIZED';
+  }
+
+  const enforce206 = opts.enforce206aa !== undefined
+    ? !!opts.enforce206aa
+    : !!(T.sec206aa?.enabled && e?._src !== 'results file');
+
+  const breakdown = calcIncomeTaxBreakdown({
+    annualGross: projGross,
+    annualBasic: projBasic,
+    annualHra: projHra,
+    annualPfEe: projPfEe,
+    annualPt: projPt,
+    regime: decl.regime,
+    decl,
+    pan: e?.pan || '',
+    enforce206aa: enforce206
+  });
+
+  const remTaxDue = Math.max(0, r2(breakdown.netTaxPayable - ytdTds));
+  const monthlyTds = r2(remTaxDue / Math.max(1, divisor));
+  return { monthlyTds, mode, ytdMonths, ytdGross, ytdTds, remMonthsInclCur, divisor, breakdown };
+}
+
+function tds(g, opts = {}) {
+  const bd = calcIncomeTaxBreakdown({
+    annualGross: r2(g * 12),
+    annualBasic: opts.annualBasic ?? 0,
+    annualHra: opts.annualHra ?? 0,
+    annualPfEe: opts.annualPfEe ?? 0,
+    annualPt: opts.annualPt ?? 0,
+    regime: opts.regime || 'NEW',
+    decl: opts.decl || {},
+    pan: opts.pan || 'AAAAA0000A',
+    enforce206aa: !!opts.enforce206aa
+  });
+  return r2(bd.netTaxPayable / 12);
+}
+
+function expect(b, g, ym, st, emp = null) {
   const P = ST().pf, Q = ST().esi, cs = ceilFor(ym), w = Math.max(b, P.codeWage ? 0.5 * g : 0), R = Math.round, el = g <= Q.thr;
+  let tdsExp;
+  if (emp) {
+    const decl = getTaxDecl(emp);
+    const hraM = +emp.hra > 0 ? +emp.hra : r2(b * 0.4);
+    const pfM = emp.pfHigher ? R(P.rate * w) : R(P.rate * Math.min(w, cs[cs.length - 1]));
+    const ptArr = ptFor(st, ym, g);
+    const ptM = ptArr[ptArr.length - 1] || 0;
+    tdsExp = tds(g, {
+      annualBasic: r2(b * 12), annualHra: r2(hraM * 12), annualPfEe: r2(pfM * 12), annualPt: r2(ptM * 12),
+      regime: decl.regime, decl, pan: emp.pan || '', enforce206aa: !!(ST().tax.sec206aa?.enabled && emp._src !== 'results file')
+    });
+  } else {
+    tdsExp = tds(g);
+  }
   return {
     w,
     pf: cs.map(c => R(P.rate * Math.min(w, c))),
@@ -255,7 +563,7 @@ function expect(b, g, ym, st) {
     esiEr: [el ? Math.ceil(Q.er * g - 1e-9) : 0],
     pt: ptFor(st, ym, g),
     ptOld: ptFor(st, ym, g, 1),
-    tds: tds(g)
+    tds: tdsExp
   };
 }
 
@@ -306,18 +614,30 @@ function calc(e, ym, rules, st, timeOverride = undefined) {
   put('ESI_EE', '0.75% of gross if gross <= threshold, rounded up', X.esi[0], { gross: v.GROSS, threshold: ST().esi.thr });
   put('ESI_ER', '3.25% of gross if eligible, rounded up', X.esiEr[0], {});
   put('PT', 'state slab ' + s + ' (monthly accrual)', L(X.pt), { state: s });
-  put('TDS', 'new regime, annualised gross, std deduction, rebate, 4% cess', X.tds, { annualGross: v.GROSS * 12, regime: e.taxRegime || 'NEW' });
+
+  const tdsRes = calcEmployeeMonthlyTds(e, ym, v.GROSS, v.BASIC, v.HRA, v.PF_EE, v.PT, s);
+  const tb = tdsRes.breakdown;
+  const tdsLabel = `${tb.regime} regime (${tdsRes.mode}), taxable ${fmtINR(tb.taxableIncome)}, sur ${fmtINR(tb.surcharge)}, cess ${fmtINR(tb.cess)}${tb.sec206aaApplied ? ' [Sec 206AA 20% No-PAN]' : ''}`;
+  put('TDS', tdsLabel, tdsRes.monthlyTds, {
+    regime: tb.regime, mode: tdsRes.mode, projectedAnnualGross: tb.totalGrossSalary,
+    totalDeductions: tb.totalDeductions, taxableIncome: tb.taxableIncome,
+    surcharge: tb.surcharge, cess: tb.cess, annualTax: tb.netTaxPayable,
+    ytdTds: tdsRes.ytdTds, divisor: tdsRes.divisor, sec206aa: tb.sec206aaApplied
+  });
   put('NET', 'GROSS - PF_EE - ESI_EE - PT - TDS', r2(v.GROSS - v.PF_EE - v.ESI_EE - v.PT - v.TDS), {});
   const cs = [...rules.comps.map(k => k.c), 'PF_EE', 'PF_ER', 'ESI_EE', 'ESI_ER', 'PT', 'TDS', 'NET'];
   const meta = {
     state: s, plant: e.plant || '', costCenter: e.costCenter || '', doj: e.doj || '',
-    status: e.status || 'Active', pfHigher: !!e.pfHigher, taxRegime: e.taxRegime || 'NEW',
+    status: e.status || 'Active', pfHigher: !!e.pfHigher, taxRegime: tb.regime,
     pan: e.pan || '', uan: e.uan || '', esino: e.esino || '',
     bankIfsc: e.bankIfsc || '', bankAcct: e.bankAcct || '',
     lop: tv.lop, otHours: tv.otHours, doubleOtHours: tv.doubleOtHours,
-    nightShifts: tv.nightShifts, timeSource: tv.source
+    nightShifts: tv.nightShifts, timeSource: tv.source,
+    taxMode: tdsRes.mode, sec206aa: tb.sec206aaApplied,
+    taxAnnualSurcharge: tb.surcharge, taxAnnualCess: tb.cess, taxAnnualSlab: tb.taxAfterRebate,
+    taxAnnualTotal: tb.totalAnnualTax
   };
-  return { id: e.id, name: e.name, wd, pd, tr, meta, v: Object.fromEntries(cs.map(c => [c, v[c]])) };
+  return { id: e.id, name: e.name, wd, pd, tr, meta, taxBreakdown: tb, v: Object.fromEntries(cs.map(c => [c, v[c]])) };
 }
 
 // ============================================================================
@@ -1665,7 +1985,7 @@ function runValidation(canon, ym, st, tol) {
     }
 
     if (g != null && b > 0) {
-      const X = expect(b, g, ym, s), L = a => a[a.length - 1];
+      const X = expect(b, g, ym, s, e), L = a => a[a.length - 1];
       for (const k of ['PF_EE', 'PF_ER']) {
         if (v[k] != null && !near(v[k], X.pf)) {
           const hi = near(v[k], X.pfHi), old = near(v[k], X.pfOld);
@@ -1837,12 +2157,12 @@ function baseRowsForSample() {
   const ym = $('#vym')?.value || S.cfg.ym;
   const st = $('#vst')?.value || S.cfg.st;
   const demo = [
-    { id:'E001', name:'Ravi Kumar', basic:32000, special:18000, lop:0, state:st },
-    { id:'E002', name:'Meena S', basic:18000, special:9000, lop:0, state:st },
-    { id:'E003', name:'Arun P', basic:45000, special:30000, lop:0, state:st },
-    { id:'E006', name:'Divya M', basic:14000, special:6000, lop:0, state:st },
-    { id:'E007', name:'Sundar V', basic:8000, special:3000, lop:0, state:st },
-    { id:'E008', name:'Ganesh K', basic:60000, special:40000, lop:0, state:st }
+    { id:'E001', name:'Ravi Kumar', basic:32000, special:18000, lop:0, state:st, pan:'ABCDE1001F' },
+    { id:'E002', name:'Meena S', basic:18000, special:9000, lop:0, state:st, pan:'ABCDE1002G' },
+    { id:'E003', name:'Arun P', basic:45000, special:30000, lop:0, state:st, pan:'ABCDE1003H' },
+    { id:'E006', name:'Divya M', basic:14000, special:6000, lop:0, state:st, pan:'ABCDE1006K' },
+    { id:'E007', name:'Sundar V', basic:8000, special:3000, lop:0, state:st, pan:'ABCDE1007L' },
+    { id:'E008', name:'Ganesh K', basic:60000, special:40000, lop:0, state:st, pan:'ABCDE1008M' }
   ];
   return { ym, st, rows: demo.map(e => calc(e, ym, S.rules, st)) };
 }
@@ -2021,6 +2341,7 @@ let S = {
   pcr: DEFAULT_PCR(),
   timeData: {},
   timeCfg: JSON.parse(JSON.stringify(DEFAULT_TIME_CFG)),
+  taxDecl: {},
   rules: RULES,
   cfg: { ym: new Date().toISOString().slice(0, 7), st: 'TN' },
   learned: { cols: { validate: {}, migrate: {} }, comps: {} },
@@ -2045,6 +2366,10 @@ let RUN_UI = {
 let TM_UI = {
   sub: 'import',
   ym: ''
+};
+let TX_UI = {
+  sub: 'decl',
+  empId: ''
 };
 let RP = {
   cat: 'stat',
@@ -2081,10 +2406,10 @@ let RP = {
 
 const save = () => kv('s', {
   emps: S.emps, empHistory: S.empHistory, payrollStatus: S.payrollStatus, claims: S.claims, ledger: S.ledger,
-  run: S.run, runs: S.runs, pcr: S.pcr, timeData: S.timeData, timeCfg: S.timeCfg,
+  run: S.run, runs: S.runs, pcr: S.pcr, timeData: S.timeData, timeCfg: S.timeCfg, taxDecl: S.taxDecl,
   rules: S.rules, cfg: S.cfg, learned: S.learned, customReports: S.customReports, company: S.company
 });
-const T = { m: 'Master', g: 'Migrate', tm: 'Time', r: 'Run', v: 'Validate', p: 'Reports', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
+const T = { m: 'Master', g: 'Migrate', tm: 'Time', tx: 'Tax', r: 'Run', v: 'Validate', p: 'Reports', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
 
 function go(t) {
   if (!T[t]) t = 'm';
@@ -2143,6 +2468,8 @@ const V = {
 
   tm: () => renderTimeTab(),
 
+  tx: () => renderTaxTab(),
+
   r: () => renderRunTab(),
 
   v: () => `<div class=c><h2>Auto-Map &amp; Validate Payroll Results</h2>
@@ -2172,8 +2499,8 @@ const V = {
         ['stat_esi', 'ESIC Monthly Contribution Return & e-Filing'],
         ['stat_pt', 'Professional Tax Return (TN Half-Yearly & KA 5A)'],
         ['stat_tds_281', 'Monthly TDS Register & Challan 281'],
-        ['stat_24q', 'Form 24Q — Quarterly / Annual TDS e-Filing'],
-        ['stat_form16', 'Form 16 (Part B) — Annual Salary & Tax Certificate'],
+        ['stat_24q', 'Form 138 / 24Q — Quarterly / Annual Salary TDS Return'],
+        ['stat_form16', 'Form 130 (Form 16) Part B — Annual Salary & Tax Certificate'],
         ['stat_annual_recon', 'Annual Statutory Reconciliation Ledger (12-Mo FY)']
       ],
       std: [
@@ -2299,7 +2626,7 @@ const V = {
       <pre>${E(JSON.stringify(S.learned, null, 2))}</pre>
       <div class=g>
         <button class=s onclick="S.learned={cols:{validate:{},migrate:{}},comps:{}};save();go('u')">Clear learned mappings</button>
-        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,empHistory:S.empHistory,payrollStatus:S.payrollStatus,claims:S.claims,ledger:S.ledger,runs:S.runs,pcr:S.pcr,timeData:S.timeData,timeCfg:S.timeCfg,rules:S.rules,cfg:S.cfg,learned:S.learned,customReports:S.customReports,company:S.company},null,2),'application/json')">Backup all data (JSON)</button>
+        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,empHistory:S.empHistory,payrollStatus:S.payrollStatus,claims:S.claims,ledger:S.ledger,runs:S.runs,pcr:S.pcr,timeData:S.timeData,timeCfg:S.timeCfg,taxDecl:S.taxDecl,rules:S.rules,cfg:S.cfg,learned:S.learned,customReports:S.customReports,company:S.company},null,2),'application/json')">Backup all data (JSON)</button>
       </div>
       <label class=mu>Restore backup JSON<input type=file accept=".json,application/json" onchange="restoreBackup(this)"></label></div>`;
   },
@@ -3104,6 +3431,367 @@ function renderTimeTab() {
 }
 
 // ============================================================================
+// 10C. PERSONAL INCOME TAX WORKBENCH (OLD VS NEW REGIME, IT DECLARATIONS,
+//      SURCHARGE & MARGINAL RELIEF, SEC 206AA, YTD PROJECTION & TAX SHEET PDF)
+// ============================================================================
+function saveEmpTaxDecl() {
+  const empId = $('#tx_emp')?.value;
+  if (!empId) return;
+  const emp = S.emps.find(e => e.id == empId);
+  if (!emp) return;
+  const regime = $('#tx_regime').value === 'OLD' ? 'OLD' : 'NEW';
+  const pan = ($('#tx_pan').value || '').trim().toUpperCase();
+  emp.taxRegime = regime;
+  emp.pan = pan;
+  if (!S.taxDecl) S.taxDecl = {};
+  S.taxDecl[empId] = {
+    regime,
+    ageCat: $('#tx_age').value || 'GEN',
+    metro: !!$('#tx_metro').checked,
+    annualRentPaid: Math.max(0, parseNum($('#tx_rent').value) || 0),
+    landlordPan: ($('#tx_llpan')?.value || '').trim().toUpperCase(),
+    landlordRelation: ($('#tx_llrel')?.value || '').trim(),
+    mealVouchers: Math.max(0, parseNum($('#tx_meal')?.value) || 0),
+    taxablePerquisites: Math.max(0, parseNum($('#tx_perq')?.value) || 0),
+    ceaChildren: Math.min(2, Math.max(0, parseInt($('#tx_cea')?.value || '0', 10) || 0)),
+    hostelChildren: Math.min(2, Math.max(0, parseInt($('#tx_hos')?.value || '0', 10) || 0)),
+    sec80C: Math.max(0, parseNum($('#tx_80c').value) || 0),
+    autoIncludePf80C: !!$('#tx_autopf').checked,
+    sec80CCD1B: Math.max(0, parseNum($('#tx_80ccd1b').value) || 0),
+    sec80CCD2: Math.max(0, parseNum($('#tx_80ccd2').value) || 0),
+    sec80D: Math.max(0, parseNum($('#tx_80d').value) || 0),
+    sec24B: Math.max(0, parseNum($('#tx_24b').value) || 0),
+    otherExempt: Math.max(0, parseNum($('#tx_oth').value) || 0),
+    prevEmpIncome: Math.max(0, parseNum($('#tx_previnc').value) || 0),
+    prevEmpTds: Math.max(0, parseNum($('#tx_prevtds').value) || 0)
+  };
+  save();
+  go('tx');
+  H($('#tx_msg'), `<span class=ok>Saved IT Declaration &amp; Regime (${regime}) for ${E(emp.id)} — ${E(emp.name)}. Future payroll runs will automatically apply this computation.</span>`);
+}
+
+function applyOptimalRegime(empId, bestRegime) {
+  const emp = S.emps.find(e => e.id == empId);
+  if (!emp) return;
+  emp.taxRegime = bestRegime;
+  if (!S.taxDecl) S.taxDecl = {};
+  S.taxDecl[empId] = { ...getTaxDecl(emp), regime: bestRegime };
+  save(); go('tx');
+}
+
+function saveTaxPolicy() {
+  const T = S.rules.stat.tax;
+  T.ytdProjection = !!$('#tp_ytd').checked;
+  if (!T.sec206aa) T.sec206aa = { enabled: true, rate: 0.20 };
+  T.sec206aa.enabled = !!$('#tp_206aa').checked;
+  T.autoIncludePfIn80C = !!$('#tp_autopf80c').checked;
+  save();
+  H($('#tp_msg'), '<span class=ok>Statutory tax policy updated.</span>');
+}
+
+function exportTaxDeclCsv() {
+  const hdr = ['id','name','pan','regime','ageCat','metro','annualRentPaid','landlordPan','landlordRelation','mealVouchers','taxablePerquisites','ceaChildren','hostelChildren','sec80C','autoIncludePf80C','sec80CCD1B','sec80CCD2','sec80D','sec24B','otherExempt','prevEmpIncome','prevEmpTds'];
+  const rows = S.emps.map(e => {
+    const d = getTaxDecl(e);
+    return [e.id, e.name, e.pan || '', d.regime, d.ageCat, d.metro ? 'Y' : 'N', d.annualRentPaid, d.landlordPan, d.landlordRelation, d.mealVouchers, d.taxablePerquisites, d.ceaChildren, d.hostelChildren, d.sec80C, d.autoIncludePf80C ? 'Y' : 'N', d.sec80CCD1B, d.sec80CCD2, d.sec80D, d.sec24B, d.otherExempt, d.prevEmpIncome, d.prevEmpTds];
+  });
+  dl('it-declarations.csv', out([hdr, ...rows]), 'text/csv;charset=utf-8');
+}
+
+function importTaxDeclCsv() {
+  const txt = $('#tx_bulk')?.value || '';
+  if (!txt.trim()) return;
+  let parsed;
+  try { parsed = parseRawTable(txt); } catch (e) { return alert('Could not parse CSV: ' + e); }
+  const hr = findHeaderRow(parsed.R);
+  const hdr = (parsed.R[hr] || []).map(nm);
+  const rows = parsed.R.slice(hr + 1);
+  const col = name => hdr.indexOf(nm(name));
+  const cId = col('id') >= 0 ? col('id') : col('empid') >= 0 ? col('empid') : col('pernr');
+  if (cId < 0) return alert('Missing ID / EmpID / PERNR column.');
+  if (!S.taxDecl) S.taxDecl = {};
+  let cnt = 0;
+  for (const r of rows) {
+    const id = String(r[cId] ?? '').trim();
+    const emp = S.emps.find(x => x.id == id);
+    if (!emp) continue;
+    const g = name => { const i = col(name); return i >= 0 ? r[i] : ''; };
+    const reg = /^old/i.test(String(g('regime') || g('taxregime'))) ? 'OLD' : 'NEW';
+    const pan = String(g('pan') || emp.pan || '').trim().toUpperCase();
+    emp.taxRegime = reg;
+    if (pan) emp.pan = pan;
+    S.taxDecl[id] = {
+      regime: reg,
+      ageCat: /^(ssr|80)/i.test(String(g('agecat'))) ? 'SSR' : /^(sr|60)/i.test(String(g('agecat'))) ? 'SR' : 'GEN',
+      metro: /^(y|yes|1|true)/i.test(String(g('metro'))),
+      annualRentPaid: Math.max(0, parseNum(g('annualrentpaid') || g('rent')) || 0),
+      landlordPan: String(g('landlordpan') || '').trim().toUpperCase(),
+      landlordRelation: String(g('landlordrelation') || '').trim(),
+      mealVouchers: Math.max(0, parseNum(g('mealvouchers')) || 0),
+      taxablePerquisites: Math.max(0, parseNum(g('taxableperquisites')) || 0),
+      ceaChildren: Math.min(2, Math.max(0, parseInt(g('ceachildren') || '0', 10) || 0)),
+      hostelChildren: Math.min(2, Math.max(0, parseInt(g('hostelchildren') || '0', 10) || 0)),
+      sec80C: Math.max(0, parseNum(g('sec80c') || g('80c')) || 0),
+      autoIncludePf80C: !/^(n|no|0|false)/i.test(String(g('autoincludepf80c') || 'Y')),
+      sec80CCD1B: Math.max(0, parseNum(g('sec80ccd1b') || g('80ccd1b')) || 0),
+      sec80CCD2: Math.max(0, parseNum(g('sec80ccd2') || g('80ccd2')) || 0),
+      sec80D: Math.max(0, parseNum(g('sec80d') || g('80d')) || 0),
+      sec24B: Math.max(0, parseNum(g('sec24b') || g('24b')) || 0),
+      otherExempt: Math.max(0, parseNum(g('otherexempt') || g('other')) || 0),
+      prevEmpIncome: Math.max(0, parseNum(g('prevempincome')) || 0),
+      prevEmpTds: Math.max(0, parseNum(g('prevemptds')) || 0)
+    };
+    cnt++;
+  }
+  save(); go('tx');
+  alert(`Imported IT Declarations for ${cnt} employee(s).`);
+}
+
+function downloadTaxWorksheetPdf(empId) {
+  const emp = S.emps.find(e => e.id == empId);
+  if (!emp) return;
+  const ym = S.pcr?.currentPeriod || S.cfg.ym;
+  const st = emp.state || S.cfg.st;
+  const sample = calc(emp, ym, S.rules, st);
+  const res = calcEmployeeMonthlyTds(emp, ym, sample.v.GROSS, sample.v.BASIC, sample.v.HRA, sample.v.PF_EE, sample.v.PT, st);
+  const b = res.breakdown;
+  const fyStart = fyStartOf(ym);
+  const fyLbl = `FY ${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`;
+  const doc = {
+    id: emp.id,
+    docTitle: 'INCOME TAX COMPUTATION WORKSHEET (SEC 192 / 392)',
+    docSubtitle: `${S.company.name} | ${fyLbl} | Active Regime: ${b.regime}`,
+    metaPairs: [
+      ['Employee ID', emp.id], ['Employee Name', emp.name],
+      ['PAN', emp.pan || 'MISSING (206AA Risk)'], ['Tax Regime / Age', `${b.regime} / ${b.ageCat}`],
+      ['Projection Mode', res.mode], ['Remaining Months', `${res.divisor} mo (YTD TDS: Rs. ${fmtINR(res.ytdTds)})`]
+    ],
+    sections: [
+      {
+        heading: '1. Projected Annual Gross Salary & Form 12B',
+        lines: [
+          ['Projected Annual Salary (Current Employer)', fmtINR(b.annualGross)],
+          ...(b.prevEmpIncome ? [['Prior Employer Salary (Form 12B)', fmtINR(b.prevEmpIncome)]] : []),
+          ['Total Gross Salary', fmtINR(b.totalGrossSalary), true]
+        ]
+      },
+      {
+        heading: '2. Exemptions & Deductions (Sec 10, Sec 16, Sec 24(b), Chapter VI-A)',
+        lines: [
+          ['HRA (Rule 279) + Meal Vouchers + Ed/Hostel Exemptions', fmtINR(r2(b.hraExempt + b.mealExempt + b.ceaHostelExempt))],
+          ['Standard Deduction u/s 16(ia)', fmtINR(b.stdDed)],
+          ['Professional Tax u/s 16(iii)', fmtINR(b.ptDed)],
+          ['Home Loan Interest u/s 24(b)', fmtINR(b.sec24B)],
+          ['Chapter VI-A (80C + 80CCD(1B) + 80CCD(2) + 80D + Other)', fmtINR(b.chapter6A)],
+          ['Total Exemptions & Deductions', fmtINR(b.totalDeductions), true],
+          ['NET TAXABLE INCOME', fmtINR(b.taxableIncome), true]
+        ]
+      },
+      {
+        heading: '3. Tax, Rebate 87A, Surcharge, Cess & Monthly TDS',
+        lines: [
+          ['Tax on Total Income (Slab Rate)', fmtINR(b.slabTax)],
+          ['Less: Rebate u/s 87A / Marginal Relief', fmtINR(r2(b.rebate87A + b.rebateMarginalRelief))],
+          [`Add: Surcharge (${Math.round(b.surchargeRate * 100)}%, after Marginal Relief ${fmtINR(b.surchargeMarginalRelief)})`, fmtINR(b.surcharge)],
+          ['Add: Health & Education Cess @ 4%', fmtINR(b.cess)],
+          ...(b.sec206aaApplied ? [['Sec 206AA Penalty Floor (20% — Missing/Invalid PAN)', fmtINR(b.totalAnnualTax), true]] : []),
+          ...(b.prevEmpTds ? [['Less: Prior Employer TDS Credit (Form 12B)', fmtINR(b.prevEmpTds)]] : []),
+          ['Net Annual Tax Payable', fmtINR(b.netTaxPayable), true],
+          ['Less: YTD TDS Already Deducted', fmtINR(res.ytdTds)]
+        ]
+      }
+    ],
+    highlight: { label: `MONTHLY TDS FOR ${ym} (/460)`, value: 'Rs. ' + fmtINR(res.monthlyTds) }
+  };
+  const spec = {
+    company: S.company, periodLabel: fyLbl, filterSummary: `Employee ${emp.id}`,
+    sourceTag: `Tax Engine ${S.rules.version}`, rulesVersion: S.rules.version,
+    generatedAt: new Date().toLocaleString('en-IN'),
+    id: 'tax_worksheet_' + emp.id, mode: 'documents', landscape: false,
+    title: 'Income Tax Computation Worksheet', subtitle: fyLbl, docs: [doc]
+  };
+  const bytes = buildFormattedPdf(spec);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  a.download = `Tax-Computation-${emp.id}-${fyLbl.replace(/\s+/g, '')}.pdf`;
+  a.click();
+}
+
+function renderTaxTab() {
+  const ym = S.pcr?.currentPeriod || S.cfg.ym;
+  const T = ST().tax;
+  const activeEmps = S.emps.filter(e => e.status === 'Active');
+  if (!TX_UI.empId || !S.emps.some(e => e.id == TX_UI.empId)) {
+    TX_UI.empId = activeEmps[0]?.id || S.emps[0]?.id || '';
+  }
+
+  let body = '';
+  if (TX_UI.sub === 'decl') {
+    const emp = S.emps.find(e => e.id == TX_UI.empId);
+    if (!emp) {
+      body = '<div class=c><div class=wn>No employees in Master Data. Add or migrate employees first to configure IT Declarations and compare tax regimes.</div></div>';
+    } else {
+      const decl = getTaxDecl(emp);
+      const st = emp.state || S.cfg.st;
+      const sample = calc(emp, ym, S.rules, st);
+      const newRes = calcEmployeeMonthlyTds(emp, ym, sample.v.GROSS, sample.v.BASIC, sample.v.HRA, sample.v.PF_EE, sample.v.PT, st, { decl: { ...decl, regime: 'NEW' } });
+      const oldRes = calcEmployeeMonthlyTds(emp, ym, sample.v.GROSS, sample.v.BASIC, sample.v.HRA, sample.v.PF_EE, sample.v.PT, st, { decl: { ...decl, regime: 'OLD' } });
+      const nb = newRes.breakdown, ob = oldRes.breakdown;
+      const bestReg = ob.netTaxPayable < nb.netTaxPayable ? 'OLD' : 'NEW';
+      const savings = r2(Math.abs(nb.netTaxPayable - ob.netTaxPayable));
+      const panOk = isValidPan(emp.pan);
+
+      const renderRegimeCard = (lbl, resObj, isWin) => {
+        const b = resObj.breakdown;
+        return `<div class="tax-box ${isWin ? 'win' : ''}">
+          <div class=row style="justify-content:space-between">
+            <b>${lbl}</b>
+            ${isWin ? '<span class="pill ok">OPTIMAL</span>' : '<span class=pill>Higher Tax</span>'}
+          </div>
+          <table style="margin-top:6px">
+            <tr><td>Total Gross Salary (+Form 12B)<td class=r>${fmtINR(b.totalGrossSalary)}</tr>
+            <tr><td>HRA + Meal + Ed/Hostel Exemptions<td class=r>${fmtINR(r2(b.hraExempt + b.mealExempt + b.ceaHostelExempt))}</tr>
+            <tr><td>Standard Ded + PT u/s 16<td class=r>${fmtINR(r2(b.stdDed + b.ptDed))}</tr>
+            <tr><td>Home Loan u/s 24(b)<td class=r>${fmtINR(b.sec24B)}</tr>
+            <tr><td>Chapter VI-A (80C/80D/NPS)<td class=r>${fmtINR(b.chapter6A)}</tr>
+            <tr class=tot-row><td>Net Taxable Income<td class=r>${fmtINR(b.taxableIncome)}</tr>
+            <tr><td>Slab Tax<td class=r>${fmtINR(b.slabTax)}</tr>
+            <tr><td>Less: Sec 156 (87A) Rebate / MR<td class=r>-${fmtINR(r2(b.rebate87A + b.rebateMarginalRelief))}</tr>
+            <tr><td>Surcharge (${Math.round(b.surchargeRate*100)}%${b.surchargeMarginalRelief ? ', MR ' + fmtINR(b.surchargeMarginalRelief) : ''})<td class=r>${fmtINR(b.surcharge)}</tr>
+            <tr><td>Health &amp; Ed Cess (4%)<td class=r>${fmtINR(b.cess)}</tr>
+            ${b.sec206aaApplied ? `<tr class=bad><td><b>Sec 206AA Floor (20% No-PAN)</b><td class=r><b>${fmtINR(b.totalAnnualTax)}</b></tr>` : ''}
+            <tr class=tot-row><td>Net Annual Tax Payable<td class=r>Rs. ${fmtINR(b.netTaxPayable)}</tr>
+            <tr><td><b>Monthly TDS (${resObj.mode})</b><td class=r><b>Rs. ${fmtINR(resObj.monthlyTds)}</b></tr>
+          </table>
+        </div>`;
+      };
+
+      body = `<div class=c>
+        <div class=row style="justify-content:space-between">
+          <h2 style="margin:0">Employee IT Declarations &amp; Regime Selection</h2>
+          <span class="pill ${panOk ? 'ok' : 'bad'}">${panOk ? 'PAN Valid: ' + E(emp.pan) : 'PAN Missing/Invalid (Sec 206AA Risk)'}</span>
+        </div>
+        <div class=g3 style="margin-top:6px">
+          <div><label class=mu>Select Employee<select id=tx_emp onchange="TX_UI.empId=this.value;go('tx')">${S.emps.map(e => `<option value="${E(e.id)}" ${e.id == emp.id ? 'selected' : ''}>${E(e.id)} — ${E(e.name)} (${e.taxRegime || 'NEW'})</option>`).join('')}</select></label></div>
+          <div><label class=mu>Active Tax Regime<select id=tx_regime><option value=NEW ${decl.regime=='NEW'?'selected':''}>New Regime (Default FY 26-27)</option><option value=OLD ${decl.regime=='OLD'?'selected':''}>Old Regime (Exemptions &amp; VI-A)</option></select></label></div>
+          <div><label class=mu>Age Category (Old Regime Slabs)<select id=tx_age><option value=GEN ${decl.ageCat=='GEN'?'selected':''}>Below 60 Years (General)</option><option value=SR ${decl.ageCat=='SR'?'selected':''}>60–79 Years (Senior)</option><option value=SSR ${decl.ageCat=='SSR'?'selected':''}>80+ Years (Super Senior)</option></select></label></div>
+          <div><label class=mu>PAN (10-char e.g. ABCDE1234F)<input id=tx_pan value="${E(emp.pan || '')}" placeholder="ABCDE1234F"></label></div>
+          <div><label class=mu>Annual Rent Paid (Form 124 / Rule 279)<input id=tx_rent type=number value="${decl.annualRentPaid}"></label></div>
+          <div><label class=mu>Landlord PAN (Req. if Rent &gt; 1L)<input id=tx_llpan value="${E(decl.landlordPan)}" placeholder="ABCDE1234F"></label></div>
+          <div><label class=mu>Landlord Relationship (Form 124)<input id=tx_llrel value="${E(decl.landlordRelation)}" placeholder="Unrelated / Parent / Spouse"></label></div>
+          <div><label class=mu>Exempt Meal Vouchers (Both Regimes, 200/meal)<input id=tx_meal type=number value="${decl.mealVouchers}"></label></div>
+          <div><label class=mu>Taxable Perquisites (Rule 15 Car/Driver/Etc)<input id=tx_perq type=number value="${decl.taxablePerquisites}"></label></div>
+          <div><label class=mu>Children Ed. Allow (Old: 3k/mo/child, 0-2)<input id=tx_cea type=number min=0 max=2 value="${decl.ceaChildren}"></label></div>
+          <div><label class=mu>Children Hostel Allow (Old: 9k/mo/child, 0-2)<input id=tx_hos type=number min=0 max=2 value="${decl.hostelChildren}"></label></div>
+          <div><label class=mu>Sec 80C Declared (excl. auto EPF, cap 1.5L)<input id=tx_80c type=number value="${decl.sec80C}"></label></div>
+          <div><label class=mu>Sec 80CCD(1B) Voluntary NPS (cap 50k)<input id=tx_80ccd1b type=number value="${decl.sec80CCD1B}"></label></div>
+          <div><label class=mu>Sec 80CCD(2) Employer NPS (14% New / 10% Old)<input id=tx_80ccd2 type=number value="${decl.sec80CCD2}"></label></div>
+          <div><label class=mu>Sec 80D Health Insurance (cap 1L)<input id=tx_80d type=number value="${decl.sec80D}"></label></div>
+          <div><label class=mu>Sec 24(b) Home Loan Interest (cap 2L)<input id=tx_24b type=number value="${decl.sec24B}"></label></div>
+          <div><label class=mu>Other Deductions (LTA / 80E / 80G / 80TTA)<input id=tx_oth type=number value="${decl.otherExempt}"></label></div>
+          <div><label class=mu>Prior Employer Gross Income (Form 122 / 12B)<input id=tx_previnc type=number value="${decl.prevEmpIncome}"></label></div>
+          <div><label class=mu>Prior Employer TDS Deducted (Form 122 / 12B)<input id=tx_prevtds type=number value="${decl.prevEmpTds}"></label></div>
+        </div>
+        <div class=row style="margin-top:4px">
+          <label class=chk><input type=checkbox id=tx_metro ${decl.metro ? 'checked' : ''}> 50% HRA Metro (8 Cities: Chennai, Bengaluru, Hyderabad, Pune, Ahmedabad, Mumbai, Delhi, Kolkata)</label>
+          <label class=chk><input type=checkbox id=tx_autopf ${decl.autoIncludePf80C ? 'checked' : ''}> Auto-include Annual Employee EPF in Sec 80C cap</label>
+        </div>
+        <div class=row style="margin-top:6px">
+          <button class=sm onclick="saveEmpTaxDecl()">Save IT Declaration</button>
+          <button class="sm s" onclick="downloadTaxWorksheetPdf('${E(emp.id)}')">Download Tax Computation Sheet (PDF)</button>
+          ${decl.regime !== bestReg && savings > 0 ? `<button class="sm s" onclick="applyOptimalRegime('${E(emp.id)}','${bestReg}')">Switch to ${bestReg} Regime (Save Rs. ${fmtINR(savings)}/yr)</button>` : ''}
+        </div>
+        <div id=tx_msg class=mu style="margin-top:6px"></div>
+      </div>
+
+      <div class=c>
+        <div class=row style="justify-content:space-between">
+          <h2 style="margin:0">Live Old vs. New Regime Comparison (${E(emp.name)})</h2>
+          <span class="pill ok">${savings > 0 ? `${bestReg} Regime saves Rs. ${fmtINR(savings)} / year` : 'Both Regimes Equal Tax'}</span>
+        </div>
+        <div class=tax-cmp>
+          ${renderRegimeCard('New Tax Regime (FY 2026-27 Default)', newRes, bestReg === 'NEW')}
+          ${renderRegimeCard('Old Tax Regime (With Declarations)', oldRes, bestReg === 'OLD')}
+        </div>
+      </div>`;
+    }
+  } else if (TX_UI.sub === 'workforce') {
+    const rows = activeEmps.map(e => {
+      const st = e.state || S.cfg.st;
+      const sample = calc(e, ym, S.rules, st);
+      const res = calcEmployeeMonthlyTds(e, ym, sample.v.GROSS, sample.v.BASIC, sample.v.HRA, sample.v.PF_EE, sample.v.PT, st);
+      const b = res.breakdown;
+      return { e, res, b };
+    });
+    const totAnnTax = r2(rows.reduce((a, x) => a + x.b.netTaxPayable, 0));
+    const totMoTds = r2(rows.reduce((a, x) => a + x.res.monthlyTds, 0));
+    const cnt206 = rows.filter(x => x.b.sec206aaApplied).length;
+    body = `<div class=c>
+      <h2>Workforce Income Tax Projection (${E(ym)})</h2>
+      <div class=kpis>
+        <div class=kpi><div class=kl>Active Employees</div><div class=kv>${rows.length}</div></div>
+        <div class=kpi><div class=kl>Projected Annual Tax</div><div class=kv>Rs. ${fmtINR(totAnnTax)}</div></div>
+        <div class=kpi><div class=kl>Monthly TDS (${E(ym)})</div><div class=kv>Rs. ${fmtINR(totMoTds)}</div></div>
+        <div class=kpi><div class=kl>Sec 206AA Alerts</div><div class=kv class="${cnt206?'bad':'ok'}">${cnt206}</div></div>
+      </div>
+      <div class=t><table>
+        <tr><th>ID<th>Name<th>PAN<th>Regime<th class=r>Proj Gross<th class=r>Exempt/Ded<th class=r>Taxable<th class=r>Surcharge<th class=r>Cess<th class=r>Annual Tax<th class=r>Monthly TDS<th>PDF</tr>
+        ${rows.map(({ e, res, b }) => `<tr>
+          <td><a href="#" onclick="TX_UI.empId='${E(e.id)}';TX_UI.sub='decl';go('tx');return false"><b>${E(e.id)}</b></a>
+          <td>${E(e.name)}
+          <td class="${b.panValid ? 'ok' : (b.sec206aaApplied ? 'bad' : 'mu')}">${E(e.pan || 'MISSING')}${b.sec206aaApplied ? ' <b>(206AA)</b>' : ''}
+          <td><span class="pill ${b.regime=='OLD'?'wn':''}">${b.regime}</span>
+          <td class=r>${fmtINR(b.totalGrossSalary)}
+          <td class=r>${fmtINR(b.totalDeductions)}
+          <td class=r>${fmtINR(b.taxableIncome)}
+          <td class=r>${fmtINR(b.surcharge)}
+          <td class=r>${fmtINR(b.cess)}
+          <td class=r>${fmtINR(b.netTaxPayable)}
+          <td class=r><b>${fmtINR(res.monthlyTds)}</b>
+          <td><button class="btn-xs s" onclick="downloadTaxWorksheetPdf('${E(e.id)}')">PDF</button>
+        </tr>`).join('')}
+      </table></div>
+    </div>`;
+  } else {
+    body = `<div class=c>
+      <h2>Statutory Personal Income Tax Policy (FY 2026–27)</h2>
+      <div class=mu>Governs TDS u/s 192 / 392 across all payroll runs, retro arrears, Form 24Q, and Form 16 Part B.</div>
+      <label class=chk><input type=checkbox id=tp_ytd ${T.ytdProjection !== false ? 'checked' : ''}> Enable YTD Cumulative Monthly TDS Projection (Sec 192: spreads annual tax minus YTD TDS over remaining FY months)</label>
+      <label class=chk><input type=checkbox id=tp_206aa ${T.sec206aa?.enabled ? 'checked' : ''}> Enforce Section 206AA Higher TDS (20% floor when PAN is missing/invalid and tax &gt; 0)</label>
+      <label class=chk><input type=checkbox id=tp_autopf80c ${T.autoIncludePfIn80C !== false ? 'checked' : ''}> Auto-include Annual Employee EPF Contribution towards Old Regime Sec 80C cap (Rs. 1,50,000)</label>
+      <button class=sm onclick="saveTaxPolicy()">Save Tax Policy</button>
+      <div id=tp_msg class=mu style="margin-top:4px"></div>
+    </div>
+
+    <div class=c>
+      <h2>Bulk IT Declarations Import / Export (CSV)</h2>
+      <div class=mu>Export your current employees' declaration sheet, fill in rent/80C/80D/NPS/Form 12B figures in Excel, and import back in one click.</div>
+      <div class=row style="margin:6px 0">
+        <button class="sm s" onclick="exportTaxDeclCsv()">Export IT Declarations Template (CSV)</button>
+      </div>
+      <textarea id=tx_bulk placeholder="Paste IT Declarations CSV (columns: id, pan, regime, ageCat, metro, annualRentPaid, sec80C, sec80CCD1B, sec80CCD2, sec80D, sec24B, otherExempt, prevEmpIncome, prevEmpTds)"></textarea>
+      <input type=file accept=".csv,.tsv,.txt,.xlsx" onchange="rd(this,'tx_bulk',()=>importTaxDeclCsv(),'migrate')">
+      <button onclick="importTaxDeclCsv()">Import Bulk IT Declarations</button>
+    </div>`;
+  }
+
+  return `<div class=c>
+    <div class=row>
+      <h2 style="margin:0">Personal Income Tax — Sec 392 (IT Act 2025)</h2>
+      <span class=pill>Tax Year 2026–27 (Old + New Regimes)</span>
+      <span class=pill>Form 124 / Form 130 / Rules 2026</span>
+      <span class=pill>${Object.keys(S.taxDecl || {}).length} declaration(s)</span>
+      <span class="pill ${T.sec206aa?.enabled ? 'ok' : 'wn'}">Sec 206AA: ${T.sec206aa?.enabled ? 'ON' : 'OFF'}</span>
+    </div>
+    <div class=tabs style="margin-top:8px">
+      <button class="${TX_UI.sub == 'decl' ? 'on' : ''}" onclick="TX_UI.sub='decl';go('tx')">1. IT Declarations &amp; Comparator</button>
+      <button class="${TX_UI.sub == 'workforce' ? 'on' : ''}" onclick="TX_UI.sub='workforce';go('tx')">2. Workforce Tax Projection</button>
+      <button class="${TX_UI.sub == 'policy' ? 'on' : ''}" onclick="TX_UI.sub='policy';go('tx')">3. Tax Policy &amp; Bulk CSV</button>
+    </div>
+  </div>${body}`;
+}
+
+// ============================================================================
 // 11. BI-TEMPORAL RETROACTIVE ACCOUNTING ENGINE (PA0003 / FOR-IN LEDGER /
 //     /551 /553 /552 /561), CONTROL RECORD (PA03) & MULTI-PERIOD RUNNER
 // ============================================================================
@@ -3140,16 +3828,20 @@ function prevDayIso(iso) {
   return dt.toISOString().slice(0, 10);
 }
 
-function calcAnnualTaxTotal(annualGross) {
-  const T = ST().tax;
-  const ti = Math.max(0, annualGross - T.sd);
-  let tax = 0, p = 0;
-  for (const [l, r] of T.slabs) {
-    if (ti > p) tax += (Math.min(ti, l) - p) * r;
-    p = l;
-  }
-  tax = ti <= T.rebLim ? Math.max(0, tax - T.rebate) : Math.min(tax, ti - T.rebLim);
-  return r2(tax * (1 + T.cess));
+function calcAnnualTaxTotal(annualGross, emp = null, extra = {}) {
+  const decl = emp ? getTaxDecl(emp) : {};
+  const bd = calcIncomeTaxBreakdown({
+    annualGross,
+    annualBasic: extra.annualBasic ?? (emp ? (+emp.basic || 0) * 12 : 0),
+    annualHra: extra.annualHra ?? (emp ? (+emp.hra > 0 ? +emp.hra : (+emp.basic || 0) * 0.4) * 12 : 0),
+    annualPfEe: extra.annualPfEe ?? 0,
+    annualPt: extra.annualPt ?? 0,
+    regime: decl.regime || 'NEW',
+    decl,
+    pan: emp?.pan || 'AAAAA0000A',
+    enforce206aa: !!(emp && ST().tax.sec206aa?.enabled && emp._src !== 'results file')
+  });
+  return bd.totalAnnualTax;
 }
 
 function ensureEmpHistory(emp) {
@@ -3386,11 +4078,41 @@ function calcEmployeeWithRetro(e, inPeriod, st, opts = {}) {
   const cur = calc(curEmp, inPeriod, S.rules, st);
   const baseV = { ...cur.v };
 
-  // Incremental TDS on positive gross arrears in In-Period
-  let tdsArr = 0;
+  // Incremental TDS on positive gross arrears in In-Period + Section 89(1) / Form 10E Relief for Cross-FY Arrears
+  let tdsArr = 0, sec89Relief = 0;
   if (arr.GROSS_ARR > 0) {
-    const annBase = cur.v.GROSS * 12;
-    tdsArr = Math.max(0, r2(calcAnnualTaxTotal(annBase + arr.GROSS_ARR) - calcAnnualTaxTotal(annBase)));
+    const tbBase = cur.taxBreakdown || calcIncomeTaxBreakdown({ annualGross: cur.v.GROSS * 12, regime: getTaxDecl(curEmp).regime, decl: getTaxDecl(curEmp), pan: curEmp.pan || '' });
+    const annBase = tbBase.annualGross;
+    const taxWithArr = calcAnnualTaxTotal(annBase + arr.GROSS_ARR, curEmp, {
+      annualBasic: r2(cur.v.BASIC * 12 + arr.BASIC_ARR),
+      annualHra: r2(cur.v.HRA * 12 + arr.HRA_ARR),
+      annualPfEe: r2(cur.v.PF_EE * 12 + arr.PF_EE_ARR),
+      annualPt: r2(cur.v.PT * 12 + arr.PT_ARR)
+    });
+    const rawTdsArr = Math.max(0, r2(taxWithArr - tbBase.totalAnnualTax));
+
+    // Compute Section 89(1) / Form 10E relief when retro slices cross into a prior Financial Year
+    const curFy = fyStartOf(inPeriod);
+    const priorFyBuckets = {};
+    for (const rs of retroSlices) {
+      const rFy = fyStartOf(rs.forPeriod);
+      if (rFy < curFy && (rs.deltaVsPrev?.GROSS || 0) > 0) {
+        if (!priorFyBuckets[rFy]) priorFyBuckets[rFy] = { arrGross: 0, estBaseGross: (rs.origV?.GROSS || cur.v.GROSS) * 12 };
+        priorFyBuckets[rFy].arrGross = r2(priorFyBuckets[rFy].arrGross + rs.deltaVsPrev.GROSS);
+      }
+    }
+    const priorFyList = Object.values(priorFyBuckets);
+    if (priorFyList.length) {
+      const totalCrossFyArr = r2(priorFyList.reduce((a, b) => a + b.arrGross, 0));
+      const taxCurrCross = Math.max(0, r2(calcAnnualTaxTotal(annBase + totalCrossFyArr, curEmp) - tbBase.totalAnnualTax));
+      let taxPriorCross = 0;
+      for (const bkt of priorFyList) {
+        taxPriorCross = r2(taxPriorCross + Math.max(0, calcAnnualTaxTotal(bkt.estBaseGross + bkt.arrGross, curEmp) - calcAnnualTaxTotal(bkt.estBaseGross, curEmp)));
+      }
+      sec89Relief = Math.max(0, r2(taxCurrCross - taxPriorCross));
+      if (sec89Relief > 0) flags.add(`Sec 89(1) Relief Rs. ${fmtINR(sec89Relief)} Applied`);
+    }
+    tdsArr = Math.max(0, r2(rawTdsArr - sec89Relief));
   }
 
   // Negative Retro & Overpayment Recovery Engine (/561 Claim Ledger)
@@ -3418,6 +4140,7 @@ function calcEmployeeWithRetro(e, inPeriod, st, opts = {}) {
     ...cur.v,
     ...arr,
     TDS_ARR: tdsArr,
+    SEC89_RELIEF: sec89Relief,
     RETRO_552: arr.NET_ARR,
     CLAIM_561_PRIOR: priorClaim,
     CLAIM_561_REC: claimRecovered,
@@ -3444,7 +4167,7 @@ function calcEmployeeWithRetro(e, inPeriod, st, opts = {}) {
       });
     }
     tr.push({ c: '/552 NET_ARR', f: 'Sum of /553 deltas brought into ' + inPeriod, in: { months: retroSlices.length, grossArr: arr.GROSS_ARR }, v: arr.NET_ARR });
-    if (tdsArr > 0) tr.push({ c: 'TDS_ARR', f: 'Incremental In-Period TDS on Gross Arrears (prior periods not restated)', in: { grossArr: arr.GROSS_ARR }, v: tdsArr });
+    if (tdsArr > 0 || sec89Relief > 0) tr.push({ c: 'TDS_ARR', f: 'Incremental In-Period TDS on Gross Arrears (after Sec 89(1) relief if cross-FY)', in: { grossArr: arr.GROSS_ARR, sec89Relief }, v: tdsArr });
   }
   if (totalRecoveryDue > 0) {
     tr.push({ c: '/561 CLAIM', f: `Overpayment/negative retro recovery capped at ${Math.round(maxRecPct * 100)}% of Gross`, in: { priorClaim, negArrears, recovered: claimRecovered, carryForward: newClaimBal }, v: newClaimBal });
@@ -3465,7 +4188,7 @@ function calcEmployeeWithRetro(e, inPeriod, st, opts = {}) {
     v: settledV,
     baseV,
     retroSlices,
-    arrears: { ...arr, TDS_ARR: tdsArr, CLAIM_561_PRIOR: priorClaim, CLAIM_561_REC: claimRecovered, CLAIM_561_BAL: newClaimBal },
+    arrears: { ...arr, TDS_ARR: tdsArr, SEC89_RELIEF: sec89Relief, CLAIM_561_PRIOR: priorClaim, CLAIM_561_REC: claimRecovered, CLAIM_561_BAL: newClaimBal },
     flags: [...flags],
     ledgerSlices: [...retroSlices, currentLedgerSlice],
     newClaimBal
@@ -4616,61 +5339,93 @@ function generateReportSpec() {
 
   if (id === 'stat_tds_281') {
     const rows = empRows.map(r => {
-      const basicTax = r2(r.TDS / 1.04);
-      const cess = r2(r.TDS - basicTax);
-      return { ...r, ANN_GROSS: r2(r.GROSS * (months.length === 1 ? 12 : 1)), BASIC_TAX: basicTax, CESS: cess };
+      const emp = S.emps.find(x => x.id == r.id) || r;
+      const decl = getTaxDecl(emp);
+      const scale = months.length === 1 ? 12 : 1;
+      const tb = calcIncomeTaxBreakdown({
+        annualGross: r2(r.GROSS * scale), annualBasic: r2(r.BASIC * scale), annualHra: r2(r.HRA * scale),
+        annualPfEe: r2(r.PF_EE * scale), annualPt: r2(r.PT * scale),
+        regime: decl.regime, decl, pan: r.pan || ''
+      });
+      const totRatio = tb.totalAnnualTax > 0 ? (r.TDS / tb.totalAnnualTax) : 0;
+      const cess = r2(r.TDS - r.TDS / 1.04);
+      const sur = tb.totalAnnualTax > 0 ? r2(tb.surcharge * totRatio) : 0;
+      const basicTax = Math.max(0, r2(r.TDS - cess - sur));
+      return {
+        ...r, taxRegime: tb.regime, ANN_GROSS: tb.totalGrossSalary,
+        BASIC_TAX: basicTax, SURCHARGE: sur, CESS: cess,
+        NOTE_206AA: tb.sec206aaApplied ? '206AA (20%)' : (tb.panValid ? 'OK' : 'No PAN')
+      };
     });
     const cols = [
       { k:'id', l:'Emp ID' }, { k:'pan', l:'PAN' }, { k:'name', l:'Employee Name' },
       { k:'taxRegime', l:'Regime' }, { k:'GROSS', l:'Gross Salary', n:1 },
-      { k:'ANN_GROSS', l:'Annualized Gross', n:1 }, { k:'BASIC_TAX', l:'Income Tax', n:1 },
-      { k:'CESS', l:'4% Cess', n:1 }, { k:'TDS', l:'Total TDS', n:1 }
+      { k:'BASIC_TAX', l:'Income Tax', n:1 }, { k:'SURCHARGE', l:'Surcharge', n:1 },
+      { k:'CESS', l:'4% Cess', n:1 }, { k:'TDS', l:'Total TDS', n:1 }, { k:'NOTE_206AA', l:'PAN/206AA' }
     ];
     return {
       ...metaBase, id, mode: 'table', landscape: true,
       title: 'Monthly TDS Deduction Register & Challan 281 Summary (Sec 192 / 392)',
-      subtitle: `TAN: ${S.company.tan} | Income-tax Act 2025 (FY 2026-27)`,
+      subtitle: `TAN: ${S.company.tan} | Income-tax Act 2025 (FY 2026-27 — Old & New Regimes)`,
       kpis: [
         { l:'Deductees (TDS>0)', v: rows.filter(r => r.TDS > 0).length },
-        { l:'Basic Income Tax', v: 'Rs. ' + fmtINR(sumField(rows, 'BASIC_TAX')) },
+        { l:'Basic Tax + Surcharge', v: 'Rs. ' + fmtINR(r2(sumField(rows, 'BASIC_TAX') + sumField(rows, 'SURCHARGE'))) },
         { l:'Health & Ed Cess (4%)', v: 'Rs. ' + fmtINR(sumField(rows, 'CESS')) },
         { l:'Total Challan 281', v: 'Rs. ' + fmtINR(sumField(rows, 'TDS')) }
       ],
-      note: 'Due date for deposit of monthly TDS under Challan ITNS 281 is 7th of following month (30th April for March).',
+      note: 'Includes exact Surcharge, 4% Cess, Old/New Regime deductions, and Section 206AA (20% No-PAN) status. Deposit under Challan ITNS 281 by 7th of next month.',
       cols, rows
     };
   }
 
   if (id === 'stat_24q') {
     const rows = empRows.map(r => {
-      const sd = r.taxRegime === 'OLD' ? 50000 : ST().tax.sd;
-      const ti = Math.max(0, r2(r.GROSS - (RP.scope === 'annual' ? sd : r2(sd * (months.length / 12)))));
-      const basicTax = r2(r.TDS / 1.04);
-      const cess = r2(r.TDS - basicTax);
-      return { ...r, SECTION: '92B', STD_DED: RP.scope === 'annual' ? sd : r2(sd * (months.length / 12)), TAXABLE: ti, BASIC_TAX: basicTax, CESS: cess };
+      const emp = S.emps.find(x => x.id == r.id) || r;
+      const decl = getTaxDecl(emp);
+      const frac = Math.min(1, months.length / 12);
+      const tb = calcIncomeTaxBreakdown({
+        annualGross: RP.scope === 'annual' ? r.GROSS : r2(r.GROSS / frac),
+        annualBasic: RP.scope === 'annual' ? r.BASIC : r2(r.BASIC / frac),
+        annualHra: RP.scope === 'annual' ? r.HRA : r2(r.HRA / frac),
+        annualPfEe: RP.scope === 'annual' ? r.PF_EE : r2(r.PF_EE / frac),
+        annualPt: RP.scope === 'annual' ? r.PT : r2(r.PT / frac),
+        regime: decl.regime, decl, pan: r.pan || ''
+      });
+      const prDed = r2(tb.totalDeductions * frac);
+      const prTaxable = Math.max(0, r2(r.GROSS - prDed));
+      const cess = r2(r.TDS - r.TDS / 1.04);
+      const sur = tb.totalAnnualTax > 0 ? r2(tb.surcharge * (r.TDS / tb.totalAnnualTax)) : 0;
+      const basicTax = Math.max(0, r2(r.TDS - cess - sur));
+      return {
+        ...r, taxRegime: tb.regime, SECTION: '92B',
+        EXEMPT_DED: prDed, TAXABLE: prTaxable,
+        BASIC_TAX: basicTax, SURCHARGE: sur, CESS: cess,
+        SEC206: tb.sec206aaApplied ? 'Y' : 'N'
+      };
     });
     const cols = [
       { k:'pan', l:'PAN' }, { k:'id', l:'Emp ID' }, { k:'name', l:'Deductee Name' },
       { k:'SECTION', l:'Sec' }, { k:'taxRegime', l:'Regime' },
-      { k:'GROSS', l:'Gross Paid', n:1 }, { k:'STD_DED', l:'Std Ded', n:1 },
+      { k:'GROSS', l:'Gross Paid', n:1 }, { k:'EXEMPT_DED', l:'Exempt/Ded', n:1 },
       { k:'TAXABLE', l:'Taxable Inc', n:1 }, { k:'BASIC_TAX', l:'Tax', n:1 },
-      { k:'CESS', l:'Cess 4%', n:1 }, { k:'TDS', l:'Total TDS', n:1 }
+      { k:'SURCHARGE', l:'Surcharge', n:1 }, { k:'CESS', l:'Cess 4%', n:1 },
+      { k:'TDS', l:'Total TDS', n:1 }, { k:'SEC206', l:'206AA' }
     ];
     const f24qCsv = out([
-      ['TAN','Period','PAN of Employee','Employee Name','Section Code','Tax Regime','Gross Amount Paid','Standard Deduction','Taxable Income','Income Tax','Surcharge','Health & Ed Cess','Total Tax Deducted'],
-      ...rows.map(r => [S.company.tan, periodLbl, r.pan || 'PANNOTAVBL', r.name, r.SECTION, r.taxRegime, r.GROSS, r.STD_DED, r.TAXABLE, r.BASIC_TAX, 0, r.CESS, r.TDS])
+      ['TAN','Period','PAN of Employee','Employee Name','Section Code','Tax Regime','Gross Amount Paid','Exemptions & Deductions','Taxable Income','Income Tax','Surcharge','Health & Ed Cess','Total Tax Deducted','Sec 206AA Applied'],
+      ...rows.map(r => [S.company.tan, periodLbl, r.pan || 'PANNOTAVBL', r.name, r.SECTION, r.taxRegime, r.GROSS, r.EXEMPT_DED, r.TAXABLE, r.BASIC_TAX, r.SURCHARGE, r.CESS, r.TDS, r.SEC206])
     ]);
     return {
       ...metaBase, id, mode: 'table', landscape: true,
       title: `Form 24Q — ${RP.scope === 'annual' ? 'Annual Annexure II' : 'Quarterly Deductee Annexure I'}`,
-      subtitle: `TAN: ${S.company.tan} | e-TDS Electronic Filing Prepare File`,
+      subtitle: `TAN: ${S.company.tan} | e-TDS Electronic Filing Prepare File (Old + New Regimes, Surcharge & 206AA)`,
       kpis: [
         { l:'Total Employees', v: rows.length },
-        { l:'Valid PANs', v: rows.filter(r => /^[A-Z]{5}\d{4}[A-Z]$/.test(r.pan)).length },
-        { l:'Gross Salary Paid', v: 'Rs. ' + fmtINR(sumField(rows, 'GROSS')) },
+        { l:'Valid PANs', v: rows.filter(r => isValidPan(r.pan)).length },
+        { l:'Total Surcharge + Cess', v: 'Rs. ' + fmtINR(r2(sumField(rows, 'SURCHARGE') + sumField(rows, 'CESS'))) },
         { l:'Total TDS Reported', v: 'Rs. ' + fmtINR(sumField(rows, 'TDS')) }
       ],
-      note: 'Includes saved monthly runs where available plus deterministic projections for unrun months in scope. Verify PANs before FVU validation.',
+      note: 'Computes statutory HRA, Standard Deduction, PT u/s 16(iii), Chapter VI-A, Surcharge & Marginal Relief, 4% Cess, and Sec 206AA.',
       cols, rows,
       efiling: { label: 'Download Form 24Q e-Filing CSV', filename: `Form24Q-${RP.fy}-${RP.scope === 'quarter' ? RP.quarter : 'Annual'}.csv`, content: f24qCsv, mime: 'text/csv;charset=utf-8' }
     };
@@ -4679,59 +5434,69 @@ function generateReportSpec() {
   if (id === 'stat_form16') {
     const targetRows = RP.empId !== 'ALL' ? empRows.filter(r => r.id === RP.empId) : empRows;
     const certs = targetRows.map(r => {
-      const sd = r.taxRegime === 'OLD' ? 50000 : ST().tax.sd;
-      const netSal = Math.max(0, r2(r.GROSS - sd));
-      const basicTax = r2(r.TDS / 1.04);
-      const cess = r2(r.TDS - basicTax);
+      const emp = S.emps.find(x => x.id == r.id) || r;
+      const decl = getTaxDecl(emp);
+      const tb = calcIncomeTaxBreakdown({
+        annualGross: r.GROSS, annualBasic: r.BASIC, annualHra: r.HRA,
+        annualPfEe: r.PF_EE, annualPt: r.PT,
+        regime: decl.regime, decl, pan: r.pan || ''
+      });
       return {
-        ...r, STD_DED: sd, NET_TAXABLE: netSal, BASIC_TAX: basicTax, CESS: cess,
-        docTitle: 'FORM NO. 16 — PART B (ANNEXURE)',
+        ...r, taxRegime: tb.regime, STD_DED: tb.stdDed, HRA_EXEMPT: tb.hraExempt,
+        CH6A: tb.chapter6A, NET_TAXABLE: tb.taxableIncome,
+        BASIC_TAX: tb.taxAfterRebate, SURCHARGE: tb.surcharge, CESS: tb.cess,
+        COMP_TAX: tb.netTaxPayable,
+        docTitle: 'FORM NO. 130 (FORMERLY FORM 16) — PART B',
         docSubtitle: `Certificate under Section 203 / Section 392 for Tax Deducted at Source on Salary | ${periodLbl}`,
         metaPairs: [
           ['Employer', S.company.name], ['TAN of Deductor', S.company.tan],
           ['Employee Name', r.name], ['Employee ID', r.id],
-          ['PAN of Employee', r.pan || 'Not Provided'], ['Tax Regime', r.taxRegime + ' Regime'],
+          ['PAN of Employee', r.pan || 'Not Provided (206AA)'], ['Tax Regime / Age', `${tb.regime} Regime (${tb.ageCat})`],
           ['Plant / State', `${r.plant} (${r.state})`], ['Period Covered', `${r.monthsCount || months.length} month(s) in ${periodLbl}`]
         ],
         sections: [
           {
-            heading: '1. Gross Salary u/s 17(1)',
+            heading: '1. Gross Salary u/s 17(1) & Exemptions u/s 10',
             lines: [
-              ['(a) Basic Salary', fmtINR(r.BASIC)],
-              ['(b) House Rent Allowance (HRA)', fmtINR(r.HRA)],
-              ['(c) Special Allowance', fmtINR(r.SPL)],
-              ['(d) Other Allowances & Variable Pay', fmtINR(r.OTHER_ALLOW)],
-              ['Total Gross Salary (a+b+c+d)', fmtINR(r.GROSS), true]
+              ['(a) Basic Salary + HRA + Special + Allowances', fmtINR(r.GROSS)],
+              ...(tb.prevEmpIncome ? [['(b) Prior Employer Salary (Form 12B)', fmtINR(tb.prevEmpIncome)]] : []),
+              ['Less: HRA (Rule 279) + Meal Vouchers + Ed/Hostel', fmtINR(r2(tb.hraExempt + tb.mealExempt + tb.ceaHostelExempt))],
+              ['Less: Standard Deduction u/s 16(ia) & PT u/s 16(iii)', fmtINR(r2(tb.stdDed + tb.ptDed))],
+              ...(tb.sec24B ? [['Less: Home Loan Interest u/s 24(b)', fmtINR(tb.sec24B)]] : []),
+              ['Income Chargeable under Head Salaries', fmtINR(Math.max(0, r2(tb.totalGrossSalary - tb.hraExempt - tb.stdDed - tb.ptDed - tb.sec24B))), true]
             ]
           },
           {
-            heading: '2. Deductions u/s 16 & Net Taxable Income',
+            heading: '2. Deductions under Chapter VI-A & Taxable Income',
             lines: [
-              ['Standard Deduction u/s 16(ia)', fmtINR(sd)],
-              ['Income Chargeable under Head Salaries', fmtINR(netSal), true]
+              ['Sec 80C (EPF/PPF/LIC/ELSS) + Sec 80CCD(1B) NPS', fmtINR(r2(tb.sec80C + tb.sec80CCD1B))],
+              ['Sec 80CCD(2) Employer NPS + Sec 80D + Other VI-A', fmtINR(r2(tb.sec80CCD2 + tb.sec80D + tb.otherExempt))],
+              ['Total Taxable Income (Rounded)', fmtINR(tb.taxableIncome), true]
             ]
           },
           {
-            heading: '3. Tax Computation & TDS Summary',
+            heading: '3. Tax Computation, Surcharge, Cess & TDS Reconciled',
             lines: [
-              ['Tax on Total Income (after Rebate / Marginal Relief)', fmtINR(basicTax)],
-              ['Health and Education Cess @ 4%', fmtINR(cess)],
-              ['Total Tax Payable & Deducted at Source (TDS)', fmtINR(r.TDS), true]
+              ['Tax on Total Income (after 87A Rebate / Marginal Relief)', fmtINR(tb.taxAfterRebate)],
+              [`Surcharge (${Math.round(tb.surchargeRate * 100)}%, after Marginal Relief)`, fmtINR(tb.surcharge)],
+              ['Health and Education Cess @ 4%', fmtINR(tb.cess)],
+              ['Computed Annual Tax Liability (Net of Form 12B TDS)', fmtINR(tb.netTaxPayable), true],
+              ['Total TDS Actually Deducted in Payroll', fmtINR(r.TDS), true]
             ]
           }
         ],
-        highlight: { label: 'Total Annual TDS Deducted (INR)', value: 'Rs. ' + fmtINR(r.TDS) }
+        highlight: { label: 'TOTAL ANNUAL TDS DEDUCTED (INR)', value: 'Rs. ' + fmtINR(r.TDS) }
       };
     });
     const cols = [
       { k:'id', l:'Emp ID' }, { k:'pan', l:'PAN' }, { k:'name', l:'Name' }, { k:'taxRegime', l:'Regime' },
-      { k:'GROSS', l:'Annual Gross', n:1 }, { k:'STD_DED', l:'Std Ded', n:1 },
+      { k:'GROSS', l:'Annual Gross', n:1 }, { k:'HRA_EXEMPT', l:'HRA Ex', n:1 }, { k:'CH6A', l:'Ch VI-A', n:1 },
       { k:'NET_TAXABLE', l:'Taxable Inc', n:1 }, { k:'BASIC_TAX', l:'Tax', n:1 },
-      { k:'CESS', l:'Cess 4%', n:1 }, { k:'TDS', l:'Annual TDS', n:1 }
+      { k:'SURCHARGE', l:'Surcharge', n:1 }, { k:'CESS', l:'Cess 4%', n:1 }, { k:'TDS', l:'TDS Ded', n:1 }
     ];
     return {
       ...metaBase, id, mode: 'documents', landscape: false,
-      title: 'Form 16 (Part B) — Annual Salary & Tax Certificates',
+      title: 'Form 130 (Formerly Form 16) Part B — Annual Salary & Tax Certificates',
       subtitle: `TAN: ${S.company.tan} | Assessment Year ${parseInt(RP.fy.slice(0,4),10)+1}-${String((parseInt(RP.fy.slice(0,4),10)+2)%100).padStart(2,'0')}`,
       kpis: [
         { l:'Certificates', v: certs.length },
@@ -4739,7 +5504,7 @@ function generateReportSpec() {
         { l:'Total Taxable Income', v: 'Rs. ' + fmtINR(sumField(certs, 'NET_TAXABLE')) },
         { l:'Total Annual TDS', v: 'Rs. ' + fmtINR(sumField(certs, 'TDS')) }
       ],
-      note: 'Formatted PDF generates one formal Portrait A4 Form 16 Part B certificate page per employee. Re-verify with TRACES Part A before statutory issuance.',
+      note: 'Formatted PDF generates one Portrait A4 Form 16 Part B certificate per employee with full Sec 10(13A), Sec 16, Sec 24(b), Chapter VI-A, Surcharge & Cess.',
       cols, rows: certs, docs: certs
     };
   }
@@ -5864,6 +6629,7 @@ function restoreBackup(el) {
       if (d.pcr) S.pcr = { ...DEFAULT_PCR(), ...d.pcr };
       if (d.timeData) S.timeData = d.timeData;
       if (d.timeCfg) S.timeCfg = { ...DEFAULT_TIME_CFG, ...d.timeCfg };
+      if (d.taxDecl) S.taxDecl = d.taxDecl;
       if (Array.isArray(d.customReports)) S.customReports = d.customReports;
       if (d.company) S.company = { ...DEFAULT_COMPANY, ...d.company };
       save(); go('u');
@@ -5887,7 +6653,7 @@ function clearAllEmployees() {
     : `Clear all ${count} employee record(s) from this device? (Last payroll run will be kept.)`;
   if (!confirm(msg)) return;
   S.emps = [];
-  S.empHistory = {}; S.payrollStatus = {}; S.claims = {};
+  S.empHistory = {}; S.payrollStatus = {}; S.claims = {}; S.taxDecl = {};
   if (alsoRun) { S.run = null; S.runs = {}; S.ledger = {}; P = null; CANON = null; RP.last = null; SIM_RUN = null; RETRO_PREVIEW = null; }
   save(); go('t');
   H($('#tmsg'), `<span class=ok>Cleared ${count} employee record(s)${alsoRun ? ' and last payroll run' : ''}.</span>`);
@@ -5911,7 +6677,7 @@ function clearLearnedMappings() {
 async function factoryResetAll() {
   if (!TEST_MODE) return;
   if (!confirm('Factory reset will delete ALL employees, payroll runs, learned mappings, and custom rules on this device. Continue?')) return;
-  S.emps = []; S.empHistory = {}; S.payrollStatus = {}; S.claims = {}; S.ledger = {}; S.run = null; S.runs = {}; S.pcr = DEFAULT_PCR(); S.timeData = {}; S.timeCfg = JSON.parse(JSON.stringify(DEFAULT_TIME_CFG)); S.rules = RULES; S.customReports = []; S.company = { ...DEFAULT_COMPANY }; RP.last = null; SIM_RUN = null;
+  S.emps = []; S.empHistory = {}; S.payrollStatus = {}; S.claims = {}; S.ledger = {}; S.taxDecl = {}; S.run = null; S.runs = {}; S.pcr = DEFAULT_PCR(); S.timeData = {}; S.timeCfg = JSON.parse(JSON.stringify(DEFAULT_TIME_CFG)); S.rules = RULES; S.customReports = []; S.company = { ...DEFAULT_COMPANY }; RP.last = null; SIM_RUN = null;
   S.cfg = { ym: new Date().toISOString().slice(0, 7), st: 'TN' };
   S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
   M = null; P = null; CANON = null;
@@ -5922,12 +6688,12 @@ async function factoryResetAll() {
 function seedStandardTestEmps() {
   if (!TEST_MODE) return;
   S.emps = [
-    { id:'E001', name:'Ravi Kumar', doj:'2019-06-15', state:'TN', plant:'Erode', basic:32000, hra:0, special:18000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
-    { id:'E002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'Chennai', basic:18000, hra:0, special:9000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
-    { id:'E003', name:'Arun P', doj:'2022-03-10', state:'TN', plant:'Erode', basic:45000, hra:0, special:30000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
-    { id:'E006', name:'Divya M', doj:'2023-09-05', state:'TN', plant:'Chennai', basic:14000, hra:0, special:6000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
-    { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, hra:0, special:3000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
-    { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, hra:0, special:40000, otherAllow:0, lop:0, status:'Active', _src:'test seed' }
+    { id:'E001', name:'Ravi Kumar', doj:'2019-06-15', state:'TN', plant:'Erode', basic:32000, hra:0, special:18000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1001F', _src:'test seed' },
+    { id:'E002', name:'Meena S', doj:'2021-02-01', state:'TN', plant:'Chennai', basic:18000, hra:0, special:9000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1002G', _src:'test seed' },
+    { id:'E003', name:'Arun P', doj:'2022-03-10', state:'TN', plant:'Erode', basic:45000, hra:0, special:30000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1003H', _src:'test seed' },
+    { id:'E006', name:'Divya M', doj:'2023-09-05', state:'TN', plant:'Chennai', basic:14000, hra:0, special:6000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1006K', _src:'test seed' },
+    { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, hra:0, special:3000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1007L', _src:'test seed' },
+    { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, hra:0, special:40000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1008M', _src:'test seed' }
   ];
   S.empHistory = {}; S.payrollStatus = {}; S.claims = {};
   S.emps.forEach(e => ensureEmpHistory(e));
@@ -5957,6 +6723,7 @@ function seedSyntheticWorkforce(n) {
       doj: `${2018 + (i % 8)}-${String(1 + (i % 12)).padStart(2, '0')}-${String(1 + (i % 28)).padStart(2, '0')}`,
       state: st, plant, basic, hra: 0, special, otherAllow, lop,
       status: i % 25 === 0 ? 'Inactive' : 'Active',
+      pan: 'ABCPT' + String(1000 + (i % 8999)) + 'K',
       _src: 'synthetic test'
     });
   }
@@ -6220,6 +6987,69 @@ function runBuiltInSelfTests() {
     }
   });
 
+  // 10. Complete India Statutory Personal Income Tax Engine (New/Old, HRA 10(13A), 80C/80D/24b, Surcharge Marginal Relief, Sec 206AA, YTD Projection, Sec 89(1))
+  chk('v8: Statutory Income Tax Engine (New/Old, HRA, Surcharge MR, 206AA, YTD, Sec 89)', () => {
+    const bak = { emps: S.emps, taxDecl: S.taxDecl, runs: S.runs, ledger: S.ledger, empHistory: S.empHistory, payrollStatus: S.payrollStatus, claims: S.claims };
+    try {
+      // A) New Regime 87A Marginal Relief at Taxable Income = 12,10,000 (Gross 12,85,000 - 75,000 SD)
+      const tNewMr = calcIncomeTaxBreakdown({ annualGross: 1285000, regime: 'NEW', pan: 'ABCDE1234F' });
+      assertEq(tNewMr.taxableIncome, 1210000, 'New TI 12.10L');
+      assertEq(tNewMr.taxAfterRebate, 10000, 'New 87A Marginal Relief tax=10,000');
+      assertEq(tNewMr.totalAnnualTax, 10400, 'New total with 4% cess=10,400');
+
+      // B) Old Regime Surcharge Marginal Relief at Taxable Income = 51,00,000 (Gross 51,50,000 - 50,000 SD)
+      const tSurMr = calcIncomeTaxBreakdown({ annualGross: 5150000, regime: 'OLD', pan: 'ABCDE1234F', decl: { ageCat:'GEN' } });
+      assertEq(tSurMr.taxableIncome, 5100000, 'Old TI 51L');
+      assertEq(tSurMr.slabTax, 1342500, 'Old slab tax at 51L');
+      assertEq(tSurMr.surcharge, 70000, 'Surcharge after MR = 70,000');
+      assertEq(tSurMr.totalAnnualTax, 1469000, 'Old 51L total tax with 4% cess = 14,69,000');
+
+      // C) Old Regime HRA 10(13A) + 80C + 80D + 24(b) + PT u/s 16(iii)
+      const tOldHra = calcIncomeTaxBreakdown({
+        annualGross: 1800000, annualBasic: 720000, annualHra: 288000, annualPfEe: 36000, annualPt: 2500,
+        regime: 'OLD', pan: 'ABCDE1234F',
+        decl: { ageCat:'GEN', metro: true, annualRentPaid: 360000, sec80C: 120000, autoIncludePf80C: true, sec80CCD1B: 50000, sec80D: 25000, sec24B: 200000 }
+      });
+      // HRA min(288000, 360000-72000=288000, 50%*720000=360000) = 288000; 80C capped at 150000
+      assertEq(tOldHra.hraExempt, 288000, 'HRA 10(13A)');
+      assertEq(tOldHra.sec80C, 150000, '80C cap 1.5L');
+      assertEq(tOldHra.ptDed, 2500, 'PT 16(iii)');
+
+      // D) Section 206AA 20% floor on missing PAN
+      const t206 = calcIncomeTaxBreakdown({ annualGross: 1500000, regime: 'NEW', pan: '', enforce206aa: true });
+      assertEq(t206.sec206aaApplied, true, 'Sec 206AA triggered');
+      assertEq(t206.totalAnnualTax, r2(t206.taxableIncome * 0.20), '20% 206AA floor');
+
+      // E) YTD Cumulative Projection (Sec 192): run Apr..Nov, verify Mar reconciles exact remaining annual tax
+      S.runs = {}; S.taxDecl = {};
+      const eYtd = { id:'TX01', name:'Tax Exec', doj:'2020-04-01', state:'TN', plant:'TN01', basic:80000, hra:32000, special:38000, otherAllow:0, lop:0, status:'Active', pan:'ABCDE9999K', taxRegime:'NEW' };
+      S.emps = [eYtd];
+      let sumTds = 0;
+      const fyM = ['2026-04','2026-05','2026-06','2026-07','2026-08','2026-09','2026-10','2026-11','2026-12','2027-01','2027-02','2027-03'];
+      for (const m of fyM) {
+        const cr = calc(eYtd, m, S.rules, 'TN');
+        S.runs[m] = { ym: m, rows: [cr] };
+        sumTds = r2(sumTds + cr.v.TDS);
+      }
+      const exactAnn = calcIncomeTaxBreakdown({ annualGross: 150000 * 12, regime: 'NEW', pan: 'ABCDE9999K' }).netTaxPayable;
+      if (Math.abs(sumTds - exactAnn) > 1) throw `YTD 12-mo TDS (${sumTds}) != Annual Tax (${exactAnn})`;
+      // F) Income-tax Rules 2026: Bengaluru 50% HRA + CEA (3k/mo x 2) + Hostel (9k/mo x 2) + Meal Voucher in New Regime
+      const t2026New = calcIncomeTaxBreakdown({ annualGross: 1400000, regime: 'NEW', pan: 'ABCDE1234F', decl: { mealVouchers: 50000 } });
+      assertEq(t2026New.mealExempt, 50000, '2026 Meal Vouchers in New Regime');
+      assertEq(t2026New.taxableIncome, 1275000, 'New TI after 75k SD + 50k Meal');
+      const t2026Old = calcIncomeTaxBreakdown({
+        annualGross: 2000000, annualBasic: 800000, annualHra: 400000, regime: 'OLD', pan: 'ABCDE1234F',
+        decl: { metro: true, annualRentPaid: 480000, ceaChildren: 2, hostelChildren: 1, mealVouchers: 48000 }
+      });
+      assertEq(t2026Old.hraExempt, 400000, 'Bengaluru 50% HRA = 4,00,000');
+      assertEq(t2026Old.ceaHostelExempt, 180000, 'CEA 2*3k*12 (72k) + Hostel 1*9k*12 (108k) = 1,80,000');
+
+      return `New 156 MR=${tNewMr.totalAnnualTax}, Old 51L Sur MR=${tSurMr.totalAnnualTax}, 2026 Rules CEA+Hos=${t2026Old.ceaHostelExempt}, 206AA=${t206.totalAnnualTax}, 12-mo YTD=${sumTds}`;
+    } finally {
+      Object.assign(S, bak);
+    }
+  });
+
   const passed = results.filter(r => r.ok).length;
   H($('#tselftest'), `<div class=mu><b>${passed} of ${results.length} self-tests passed.</b></div>
     <div class=t style="margin-top:6px"><table><tr><th>Test<th>Status<th>Details</tr>
@@ -6247,6 +7077,7 @@ function runBuiltInSelfTests() {
     if (!S.ledger) S.ledger = {};
     if (!S.timeData) S.timeData = {};
     if (!S.timeCfg) S.timeCfg = JSON.parse(JSON.stringify(DEFAULT_TIME_CFG));
+    if (!S.taxDecl) S.taxDecl = {};
   }
   if (!S.rules.stat || S.rules.version != RULES.version) S.rules = RULES;
   navigator.storage?.persist?.();
