@@ -29,8 +29,8 @@ button.wn-btn{background:var(--wn);color:#fff;border:0}
 .chk{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:6px 0}
 .chk input{width:auto;margin:0}
 textarea{height:125px;font:12px ui-monospace,monospace}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom);z-index:20}
-nav a{flex:1;text-align:center;padding:13px 2px;font-size:12px;color:var(--mu);text-decoration:none}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom);z-index:20;overflow-x:auto;-webkit-overflow-scrolling:touch}
+nav a{flex:1 0 auto;min-width:52px;text-align:center;padding:13px 6px;font-size:11.5px;color:var(--mu);text-decoration:none;white-space:nowrap}
 nav a.on{color:var(--ac);font-weight:700;box-shadow:inset 0 2px var(--ac)}
 .t{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:12px}
@@ -75,6 +75,18 @@ pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);pa
   th{background:#1f5f4a!important;color:#fff!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .slip{page-break-after:always;border:1px solid #333}
 }
+
+.pcr-bar{border:1px solid var(--bd);border-left:4px solid var(--ac);border-radius:10px;padding:10px 12px;margin:0 0 12px;background:var(--card)}
+.pcr-bar.locked{border-left-color:var(--bad)}
+.pcr-bar.warn{border-left-color:var(--wn)}
+.lock-banner{background:rgba(179,38,30,.08);border:1px solid var(--bad);border-radius:10px;padding:9px 11px;margin:0 0 10px;font-size:12.5px}
+.pill.ok{background:var(--ac2);color:var(--ok);border-color:var(--ok)}
+.btn-xs{padding:4px 7px;font-size:11px;width:auto;margin:1px}
+
+.radar{border:1px solid var(--bd);border-left:4px solid var(--wn);border-radius:10px;padding:10px 12px;margin:0 0 12px;background:var(--card)}
+.radar.clean{border-left-color:var(--ok)}
+.mgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:6px 0}
+@media(max-width:560px){.mgrid{grid-template-columns:repeat(3,1fr)}}
 </style>
 </head>
 <body>
@@ -167,13 +179,15 @@ function ev(src, vars, used) {
 }
 
 const RULES = {
-  version: 'IN-2026-12.1',
+  version: 'IN-2026-12.2',
   comps: [
     { c: 'BASIC', f: 'basic*f' },
     { c: 'HRA', f: 'if(hra>0, hra*f, BASIC*0.4)' },
     { c: 'SPL', f: 'special*f' },
     { c: 'OTHER_ALLOW', f: 'otherAllow*f' },
-    { c: 'GROSS', f: 'BASIC+HRA+SPL+OTHER_ALLOW' }
+    { c: 'OT_PAY', f: 'otPay' },
+    { c: 'SHIFT_ALLOW', f: 'shiftAllow' },
+    { c: 'GROSS', f: 'BASIC+HRA+SPL+OTHER_ALLOW+OT_PAY+SHIFT_ALLOW' }
   ],
   stat: {
     pf: { rate: 0.12, codeWage: 1, ceil: [['2014-09-01', 15000], ['2026-09-17', 25000]] },
@@ -245,13 +259,36 @@ function expect(b, g, ym, st) {
   };
 }
 
-function calc(e, ym, rules, st) {
-  const [y, m] = ym.split('-').map(Number), wd = new Date(y, m, 0).getDate(), pd = Math.max(0, wd - (+e.lop || 0));
+function calcTimeValuation(e, ym, wd, tm) {
+  const cfg = S?.timeCfg || DEFAULT_TIME_CFG;
+  const lop = (tm && tm.lopDays != null) ? Math.max(0, +tm.lopDays || 0) : (+e.lop || 0);
+  const otHours = tm ? Math.max(0, +tm.otHours || 0) : 0;
+  const doubleOtHours = tm ? Math.max(0, +tm.doubleOtHours || 0) : 0;
+  const nightShifts = tm ? Math.max(0, +tm.nightShifts || 0) : 0;
+  const directAllow = tm ? Math.max(0, +tm.directAllow || 0) : 0;
+  const stdDayHrs = Math.max(1, +cfg.stdHoursPerDay || 8);
+  const stdMonthHrs = (+cfg.monthlyStdHours > 0) ? +cfg.monthlyStdHours : (wd * stdDayHrs);
+  const baseAmt = cfg.otBasis === 'GROSS'
+    ? (+e.basic + (+e.hra > 0 ? +e.hra : +e.basic * 0.4) + (+e.special || 0) + (+e.otherAllow || 0))
+    : +e.basic;
+  const hourly = stdMonthHrs > 0 ? (baseAmt / stdMonthHrs) : 0;
+  const otPay = r2(hourly * (otHours * (+cfg.otMultiplier || 2) + doubleOtHours * (+cfg.doubleOtMultiplier || 2)));
+  const shiftAllow = r2(nightShifts * (+cfg.shiftAllowRate || 150) + directAllow);
+  return { lop, otHours, doubleOtHours, nightShifts, directAllow, hourly: r2(hourly), otPay, shiftAllow, source: tm?.source || '' };
+}
+
+function calc(e, ym, rules, st, timeOverride = undefined) {
+  const [y, m] = ym.split('-').map(Number), wd = new Date(y, m, 0).getDate();
+  const tm = timeOverride !== undefined ? timeOverride : (S?.timeData?.[ym]?.[e.id] || null);
+  const tv = calcTimeValuation(e, ym, wd, tm);
+  const pd = Math.max(0, r2(wd - tv.lop));
   const v = {
     basic: +e.basic,
     hra: +e.hra || 0,
     special: +e.special || 0,
     otherAllow: +e.otherAllow || 0,
+    otPay: tv.otPay,
+    shiftAllow: tv.shiftAllow,
     f: pd / wd
   };
   const tr = [];
@@ -272,7 +309,15 @@ function calc(e, ym, rules, st) {
   put('TDS', 'new regime, annualised gross, std deduction, rebate, 4% cess', X.tds, { annualGross: v.GROSS * 12, regime: e.taxRegime || 'NEW' });
   put('NET', 'GROSS - PF_EE - ESI_EE - PT - TDS', r2(v.GROSS - v.PF_EE - v.ESI_EE - v.PT - v.TDS), {});
   const cs = [...rules.comps.map(k => k.c), 'PF_EE', 'PF_ER', 'ESI_EE', 'ESI_ER', 'PT', 'TDS', 'NET'];
-  return { id: e.id, name: e.name, wd, pd, tr, v: Object.fromEntries(cs.map(c => [c, v[c]])) };
+  const meta = {
+    state: s, plant: e.plant || '', costCenter: e.costCenter || '', doj: e.doj || '',
+    status: e.status || 'Active', pfHigher: !!e.pfHigher, taxRegime: e.taxRegime || 'NEW',
+    pan: e.pan || '', uan: e.uan || '', esino: e.esino || '',
+    bankIfsc: e.bankIfsc || '', bankAcct: e.bankAcct || '',
+    lop: tv.lop, otHours: tv.otHours, doubleOtHours: tv.doubleOtHours,
+    nightShifts: tv.nightShifts, timeSource: tv.source
+  };
+  return { id: e.id, name: e.name, wd, pd, tr, meta, v: Object.fromEntries(cs.map(c => [c, v[c]])) };
 }
 
 // ============================================================================
@@ -763,8 +808,20 @@ function mergeSapInfotypes(j) {
       rec.STAT2 = a0.STAT2;
       rec.ENDDA = a0.ENDDA;
     }
-    // Latest PA0008 Basic Pay slice with LGAxx/BETxx unpacked into explicit wage-type columns
+    // Latest PA0008 Basic Pay slice with LGAxx/BETxx unpacked + preserve full PA0008 history for bi-temporal retro
     if (s8.length) {
+      const histSlices = s8.map(sl => {
+        const up = unpackSapPayRow({ ...sl });
+        return {
+          validFrom: parseDate(up.BEGDA) || '',
+          validTo: parseDate(up.ENDDA) || '9999-12-31',
+          basic: parseNum(up['1000'] ?? up.BET01) || 0,
+          hra: parseNum(up['1010']) || 0,
+          special: parseNum(up['1020']) || 0,
+          otherAllow: parseNum(up['1040']) || 0
+        };
+      }).filter(sl => sl.validFrom && sl.basic > 0);
+      if (histSlices.length > 1) rec._SAP_PA0008_HIST = JSON.stringify(histSlices);
       const pay = unpackSapPayRow({ ...s8[s8.length - 1] });
       rec.PAY_VALID_FROM = pay.BEGDA;
       rec.WAERS = pay.WAERS;
@@ -1910,10 +1967,60 @@ const DEFAULT_COMPANY = {
   address: 'Chennai, Tamil Nadu, India'
 };
 
+const DEFAULT_PCR = () => ({
+  payrollArea: 'IN01',
+  areaName: 'India Monthly Salaried & Plant',
+  currentPeriod: new Date().toISOString().slice(0, 7),
+  earliestRetroPeriod: '2026-04',
+  maxRecoveryPct: 50,
+  status: 'EXITED',
+  enforceLock: true,
+  updatedAt: new Date().toISOString(),
+  history: []
+});
+
+const DEFAULT_TIME_CFG = {
+  connector: 'KRONOS',
+  stdHoursPerDay: 8,
+  monthlyStdHours: 0,
+  otBasis: 'BASIC',
+  otMultiplier: 2.0,
+  doubleOtMultiplier: 2.0,
+  shiftAllowRate: 150,
+  approvedOnly: true,
+  autoDetectPeriod: true,
+  dupPolicy: 'replace',
+  paycodeMap: {
+    'LOP': 'LOP_DAYS', 'LWP': 'LOP_DAYS', 'UNPAID': 'LOP_DAYS', 'UNPAID_LEAVE': 'LOP_DAYS', 'ABS_UNPAID': 'LOP_DAYS',
+    'ABSENT': 'LOP_DAYS', '0200': 'LOP_DAYS', '2001': 'LOP_DAYS', 'UNP': 'LOP_DAYS', 'LOP_DAYS': 'LOP_DAYS',
+    'LOP_HRS': 'LOP_HOURS', 'UNPAID_HRS': 'LOP_HOURS', 'LATE_HRS': 'LOP_HOURS',
+    'OT': 'OT_HOURS', 'OT1.5': 'OT_HOURS', 'OT15': 'OT_HOURS', 'OVERTIME': 'OT_HOURS', '2005': 'OT_HOURS', 'M200': 'OT_HOURS', 'OT_HRS': 'OT_HOURS',
+    'OT2.0': 'DOUBLE_OT_HOURS', 'OT20': 'DOUBLE_OT_HOURS', 'HOL_OT': 'DOUBLE_OT_HOURS', 'HOLIDAY_OT': 'DOUBLE_OT_HOURS', 'WEEKOFF_OT': 'DOUBLE_OT_HOURS', 'DOUBLE_OT': 'DOUBLE_OT_HOURS',
+    'NIGHT': 'NIGHT_SHIFTS', 'NIGHT_SHIFT': 'NIGHT_SHIFTS', 'SHIFT_C': 'NIGHT_SHIFTS', 'SHIFT_ALLOW': 'NIGHT_SHIFTS', '2010': 'DIRECT_ALLOW', 'SHIFT_DIFF': 'NIGHT_SHIFTS', 'NIGHT_SHIFTS': 'NIGHT_SHIFTS',
+    'TIME_ALLOW': 'DIRECT_ALLOW', 'SHIFT_AMT': 'DIRECT_ALLOW', 'INCENTIVE_TIME': 'DIRECT_ALLOW',
+    'REG': 'WORKED_HOURS', 'REGULAR': 'WORKED_HOURS', 'WORKED': 'WORKED_HOURS', 'PRESENT': 'WORKED_HOURS',
+    'PTO': 'IGNORE', 'CL': 'IGNORE', 'SL': 'IGNORE', 'EL': 'IGNORE', 'PAID_LEAVE': 'IGNORE', 'HOLIDAY': 'IGNORE', 'WEEKOFF': 'IGNORE'
+  }
+};
+
+const PCR_STATUS_META = {
+  RELEASED_FOR_PAYROLL:    { label: 'Released for Payroll',    cls: 'ok',  locksMaster: true,  allowsLiveRun: true,  desc: 'Master & current-period Time data LOCKED. Live payroll calculation permitted.' },
+  RELEASED_FOR_CORRECTION: { label: 'Released for Correction', cls: 'wn',  locksMaster: false, allowsLiveRun: false, desc: 'Master & Time UNLOCKED for error fixes. Re-release for Payroll before live run.' },
+  CHECK_RESULTS:           { label: 'Check Payroll Results',   cls: 'bad', locksMaster: true,  allowsLiveRun: false, desc: 'Master, Time & Live Runs LOCKED for audit, GL, bank & statutory reconciliation.' },
+  EXITED:                  { label: 'Open / Ready to Release', cls: 'ok',  locksMaster: false, allowsLiveRun: false, desc: 'Master & Time UNLOCKED for HR/Time updates. Click "1. Release for Payroll" to lock & run.' }
+};
+
 let S = {
   emps: [],
+  empHistory: {},
+  payrollStatus: {},
+  claims: {},
+  ledger: {},
   run: null,
   runs: {},
+  pcr: DEFAULT_PCR(),
+  timeData: {},
+  timeCfg: JSON.parse(JSON.stringify(DEFAULT_TIME_CFG)),
   rules: RULES,
   cfg: { ym: new Date().toISOString().slice(0, 7), st: 'TN' },
   learned: { cols: { validate: {}, migrate: {} }, comps: {} },
@@ -1921,11 +2028,29 @@ let S = {
   company: { ...DEFAULT_COMPANY },
   tab: 'm'
 };
-let M = null, P = null, CANON = null;
+let M = null, P = null, CANON = null, TM_STAGED = null, SIM_RUN = null, RETRO_PREVIEW = null;
+let RUN_UI = {
+  mode: 'single',
+  ym: '',
+  fromYm: '2026-04',
+  toYm: '2026-12',
+  fy: '2026-27',
+  quarter: 'Q3',
+  customPeriods: [],
+  forceRetroFrom: '',
+  live: true,
+  skipFinalized: true,
+  viewYm: ''
+};
+let TM_UI = {
+  sub: 'import',
+  ym: ''
+};
 let RP = {
   cat: 'stat',
   reportId: 'stat_epf_ecr',
   source: 'engine',
+  ledgerView: 'in_period',
   scope: 'period',
   ym: '',
   fy: '2026-27',
@@ -1945,7 +2070,7 @@ let RP = {
   custom: {
     name: 'Custom Payroll Analysis',
     subtitle: 'User-Configured Report',
-    cols: ['id','name','plant','state','BASIC','HRA','SPL','GROSS','PF_EE','ESI_EE','PT','TDS','NET','ER_COST'],
+    cols: ['id','name','plant','state','BASIC','HRA','SPL','OT_PAY','SHIFT_ALLOW','GROSS_ARR','RETRO_552','CLAIM_561_REC','GROSS','PF_EE','ESI_EE','PT','TDS','NET','ER_COST'],
     groupBy: 'NONE',
     sortBy: 'id',
     sortDir: 'asc',
@@ -1955,10 +2080,11 @@ let RP = {
 };
 
 const save = () => kv('s', {
-  emps: S.emps, run: S.run, runs: S.runs, rules: S.rules, cfg: S.cfg,
-  learned: S.learned, customReports: S.customReports, company: S.company
+  emps: S.emps, empHistory: S.empHistory, payrollStatus: S.payrollStatus, claims: S.claims, ledger: S.ledger,
+  run: S.run, runs: S.runs, pcr: S.pcr, timeData: S.timeData, timeCfg: S.timeCfg,
+  rules: S.rules, cfg: S.cfg, learned: S.learned, customReports: S.customReports, company: S.company
 });
-const T = { m: 'Master', g: 'Migrate', r: 'Run', v: 'Validate', p: 'Reports', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
+const T = { m: 'Master', g: 'Migrate', tm: 'Time', r: 'Run', v: 'Validate', p: 'Reports', u: 'Rules', ...(TEST_MODE ? { t: 'Test' } : {}) };
 
 function go(t) {
   if (!T[t]) t = 'm';
@@ -1975,17 +2101,34 @@ const V = {
   m: () => {
     const bad = S.emps.filter(e => conv({ ...e, _nodoj: e._src == 'results file' }).p.length).length;
     const ph = { id:'id', name:'name', doj:'doj dd/mm/yyyy', state:'state TN or KA', plant:'plant', basic:'basic', hra:'hra (blank = 40%)', special:'special allow', otherAllow:'other allow (conv)', lop:'lop days', status:'status Active/Inactive' };
-    return `<div class=c><h2>Employee master (${S.emps.length})</h2>
-      <div class=mu>Stored only on this device. ${bad ? bad + ' record(s) fail checks.' : 'All records pass checks.'}</div>
+    const defEff = (S.pcr?.currentPeriod || S.cfg.ym) + '-01';
+    const retroPendingCnt = Object.values(S.payrollStatus || {}).filter(ps => ps && (ps.earliestMdChange || ps.earliestTimeChange)).length;
+    return `${renderPcrLockBanner('Master Data')}<div class=c>
+      <div class=row style="justify-content:space-between">
+        <h2 style="margin:0">Employee master (${S.emps.length})</h2>
+        ${retroPendingCnt ? `<span class="pill wn">${retroPendingCnt} pending retro trigger(s)</span>` : ''}
+      </div>
+      <div class=mu>Bi-temporal effective-dated master stored locally. ${bad ? bad + ' record(s) fail checks.' : 'All records pass checks.'}</div>
       <div class=g>${F.map(f => `<input id="f_${f}" placeholder="${ph[f] || f}" ${['basic','hra','special','otherAllow','lop'].includes(f) ? 'inputmode=decimal' : ''}>`).join('')}</div>
-      <button onclick="addE()">Save employee</button><div id=msg class="mu bad"></div></div>
-      <div class="c t"><table><tr><th>ID<th>Name<th>State<th class=r>Basic<th class=r>SPL<th class=r>Other<th>Status</tr>
-      ${S.emps.map(e => `<tr onclick="edit('${E(e.id)}')"><td>${E(e.id)}<td>${E(e.name)}<td>${E(e.state || '-')} <td class=r>${e.basic}<td class=r>${e.special || 0}<td class=r>${e.otherAllow || 0}<td>${E(e.status)}${e.pfHigher ? ' <span class=pill>PF+</span>' : ''}${e.taxRegime === 'OLD' ? ' <span class="pill wn">OLD</span>' : ''}</tr>`).join('')}</table>
-      <div class=mu>Tap a row to edit. Blank state uses the run setting. Blank HRA uses 40% of Basic.</div>
+      <div class=g style="margin-top:4px">
+        <div><label class=mu>Effective From (for Salary Revision / Backdated Retro)<input type=date id=f_eff value="${E(defEff)}"></label></div>
+        <div><label class=mu>Change Reason (Audit Trail)<input id=f_reason placeholder="e.g. Appraisal hike, Grade revision, Correction"></label></div>
+      </div>
+      <button onclick="addE()">Save Employee (Create / Effective-Dated Revision)</button><div id=msg class="mu bad"></div>
+      <div id=emp_hist_box></div></div>
+      <div class="c t"><table><tr><th>ID<th>Name<th>State<th class=r>Basic<th class=r>SPL<th class=r>Other<th>Status / Retro (PA0003)</tr>
+      ${S.emps.map(e => {
+        const ps = S.payrollStatus?.[e.id];
+        const trig = minYmStr(ps?.earliestMdChange, ps?.earliestTimeChange);
+        const slices = S.empHistory?.[e.id]?.length || 1;
+        const cl = S.claims?.[e.id] || 0;
+        return `<tr onclick="edit('${E(e.id)}')"><td>${E(e.id)}<td>${E(e.name)}<td>${E(e.state || '-')} <td class=r>${e.basic}<td class=r>${e.special || 0}<td class=r>${e.otherAllow || 0}<td>${E(e.status)}${e.pfHigher ? ' <span class=pill>PF+</span>' : ''}${e.taxRegime === 'OLD' ? ' <span class="pill wn">OLD</span>' : ''}${slices > 1 ? ` <span class=pill>${slices} slices</span>` : ''}${trig ? ` <span class="pill wn">Retro ${E(trig)}</span>` : ''}${cl > 0 ? ` <span class="pill bad">Claim ${fmtINR(cl)}</span>` : ''}</tr>`;
+      }).join('')}</table>
+      <div class=mu>Tap a row to edit or enter a backdated revision (sets Effective From in a past period to trigger automatic SAP-style retroactive accounting).</div>
       <div class=g><button class=s onclick="delE()">Delete ID in form</button><button class=s onclick="dl('employees.json',JSON.stringify(S.emps,null,2),'application/json')">Export employees (JSON)</button></div></div>`;
   },
 
-  g: () => `<div class=c><h2>Universal ERP Data Migration</h2>
+  g: () => `${renderPcrLockBanner('Master Data Migration')}<div class=c><h2>Universal ERP Data Migration</h2>
     <div class=mu>Accepts native ERP &amp; generic files: <b>SAP</b> (SE16N CSV, PA0000–PA2001 multi-table JSON/XLSX, PA0008 LGA/BET pairs, ALV), <b>Workday</b>, <b>Oracle</b>, <b>ADP</b>, <b>JSON / NDJSON</b>, <b>.xlsx</b>, <b>XML</b>, <b>CSV/TSV/;/|</b>, and <b>fixed-width</b>.</div>
     <textarea id=src placeholder="Paste legacy master export (CSV, TSV, JSON, NDJSON, XML, ALV) or pick a file"></textarea>
     <input type=file accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.xml,.xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,text/*" onchange="rd(this,'src',()=>anaM(true),'migrate')">
@@ -1998,14 +2141,9 @@ const V = {
     <button onclick="anaM(true)">Auto-Map &amp; Dry Run</button></div>
     <div id=mp></div><div id=res></div>`,
 
-  r: () => {
-    const R = S.run;
-    return `<div class=c><h2>Payroll run</h2>
-      <div class=g><input type=month id=ym value="${R ? R.ym : S.cfg.ym}">${stSel('rst')}</div>
-      <button onclick="runP()">Run payroll for active employees</button>
-      ${R ? `<div class=mu>Last run ${R.ym}, rules ${E(R.rv)} (#${R.h}), ${R.rows.length} employees</div>` : '<div class=mu>No run yet. Add employees first.</div>'}</div>
-      ${R ? tbl(R) : ''}<div id=tr></div>`;
-  },
+  tm: () => renderTimeTab(),
+
+  r: () => renderRunTab(),
 
   v: () => `<div class=c><h2>Auto-Map &amp; Validate Payroll Results</h2>
     <div class=mu>Drop or paste payroll results in any format: <b>SAP</b> (CWTR CSV, WPBP+RT JSON/XLSX, ALV), <b>Workday</b>, <b>Oracle</b>, <b>ADP</b>, <b>Canonical JSON / NDJSON</b>, <b>.xlsx</b>, <b>XML</b>, <b>CSV/TSV/;/|</b>, or <b>fixed-width</b>. Auto-maps, converts to canonical data, and validates.</div>
@@ -2044,6 +2182,7 @@ const V = {
         ['std_payslip', 'Employee Payslip / Remuneration Statement (CEDT)'],
         ['std_bank', 'Bank Transfer Advice / NEFT-RTGS (SAP CDTA)'],
         ['std_gl', 'Finance GL Posting & Cost Centre Journal (SAP CIPE)'],
+        ['std_retro', 'Retroactive Arrears & Adjustments Register (/551 /552 /553 /561)'],
         ['std_variance', 'Period / ERP Variance & Reconciliation Report'],
         ['std_hc_audit', 'Headcount, LOP & Master Data Quality Audit']
       ]
@@ -2071,11 +2210,18 @@ const V = {
         </select>
       </label>` : ''}
 
-      <div class=g3 style="margin-top:4px">
+      <div class=g4 style="margin-top:4px">
         <div><label class=mu>Data Source
           <select id=rp_src onchange="RP.source=this.value;renderActiveReport()">
-            <option value=engine ${RP.source == 'engine' ? 'selected' : ''}>PayCore Engine (Saved / Calc)</option>
+            <option value=engine ${RP.source == 'engine' ? 'selected' : ''}>Saved Runs + Auto-Calc Unrun</option>
+            <option value=saved_only ${RP.source == 'saved_only' ? 'selected' : ''}>Saved Payroll Runs Only (${savedRunsCount})</option>
             <option value=canonical ${RP.source == 'canonical' ? 'selected' : ''} ${!CANON ? 'disabled' : ''}>Validated ERP File${CANON ? ' (' + E(CANON.meta.sourceErp) + ')' : ' (load in Validate)'}</option>
+          </select>
+        </label></div>
+        <div><label class=mu>Ledger View (Bi-Temporal)
+          <select id=rp_lview onchange="RP.ledgerView=this.value;renderActiveReport()">
+            <option value=in_period ${RP.ledgerView == 'in_period' ? 'selected' : ''}>In-Period (Cash / Filing View)</option>
+            <option value=for_period ${RP.ledgerView == 'for_period' ? 'selected' : ''}>For-Period (Restated Accrual)</option>
           </select>
         </label></div>
         <div><label class=mu>Period Scope
@@ -2153,7 +2299,7 @@ const V = {
       <pre>${E(JSON.stringify(S.learned, null, 2))}</pre>
       <div class=g>
         <button class=s onclick="S.learned={cols:{validate:{},migrate:{}},comps:{}};save();go('u')">Clear learned mappings</button>
-        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,runs:S.runs,rules:S.rules,cfg:S.cfg,learned:S.learned,customReports:S.customReports,company:S.company},null,2),'application/json')">Backup all data (JSON)</button>
+        <button class=s onclick="dl('paycore-backup.json',JSON.stringify({emps:S.emps,empHistory:S.empHistory,payrollStatus:S.payrollStatus,claims:S.claims,ledger:S.ledger,runs:S.runs,pcr:S.pcr,timeData:S.timeData,timeCfg:S.timeCfg,rules:S.rules,cfg:S.cfg,learned:S.learned,customReports:S.customReports,company:S.company},null,2),'application/json')">Backup all data (JSON)</button>
       </div>
       <label class=mu>Restore backup JSON<input type=file accept=".json,application/json" onchange="restoreBackup(this)"></label></div>`;
   },
@@ -2214,6 +2360,8 @@ const V = {
 // 10. MASTER & MIGRATION ACTIONS
 // ============================================================================
 function addE() {
+  const lk = checkPcrMasterLock();
+  if (lk.locked) return H($('#msg'), E(lk.msg));
   const o = {}; F.forEach(f => o[f] = $('#f_' + f).value);
   const existing = S.emps.find(x => x.id == String(o.id || '').trim());
   if (existing) {
@@ -2221,17 +2369,39 @@ function addE() {
   }
   const { e, p } = conv(o);
   if (p.length) return H($('#msg'), E(p.join('; ')));
+  const effFrom = parseDate($('#f_eff')?.value) || (existing ? (S.pcr?.currentPeriod || S.cfg.ym) + '-01' : (e.doj || '2026-04-01'));
+  const reason = ($('#f_reason')?.value || '').trim() || (existing ? 'Master Revision' : 'New Hire');
+  if (existing) ensureEmpHistory(existing);
+  const retroInfo = recordEmpSlice(e, effFrom, reason, !!existing);
   const i = S.emps.findIndex(x => x.id == e.id);
   i < 0 ? S.emps.push(e) : S.emps[i] = e;
   save(); go('m');
+  if (retroInfo.triggered) {
+    H($('#msg'), `<span class=ok>Saved effective ${E(effFrom)}. Retroactive trigger queued in PA0003 from <b>${E(retroInfo.retroYm)}</b> (${E(reason)}).</span>`);
+  }
 }
 function edit(id) {
   const e = S.emps.find(x => x.id == id);
-  if (e) { F.forEach(f => $('#f_' + f).value = e[f] ?? ''); scrollTo(0, 0); }
+  if (!e) return;
+  F.forEach(f => $('#f_' + f).value = e[f] ?? '');
+  const hist = ensureEmpHistory(e);
+  const ps = S.payrollStatus?.[id];
+  const cl = S.claims?.[id] || 0;
+  H($('#emp_hist_box'), `<details open style="margin-top:8px"><summary>Bi-Temporal History &amp; PA0003 Status for ${E(id)} (${hist.length} slice${hist.length>1?'s':''})</summary>
+    <div class=mu style="margin:4px 0">Accounted To: <b>${E(ps?.accountedTo || 'Not yet run')}</b> &middot; Earliest MD Change: <b>${E(ps?.earliestMdChange || 'none')}</b> &middot; Earliest Time Change: <b>${E(ps?.earliestTimeChange || 'none')}</b>${cl > 0 ? ` &middot; <b class=bad>Pending /561 Claim: Rs. ${fmtINR(cl)}</b>` : ''}</div>
+    <div class=t><table><tr><th>Valid From<th>Valid To<th class=r>Basic<th class=r>HRA<th class=r>SPL<th class=r>Other<th>Reason<th>Recorded</tr>
+    ${hist.map(sl => `<tr><td>${E(sl.validFrom)}<td>${E(sl.validTo)}<td class=r>${fmtINR(sl.data.basic)}<td class=r>${fmtINR(sl.data.hra || 0)}<td class=r>${fmtINR(sl.data.special || 0)}<td class=r>${fmtINR(sl.data.otherAllow || 0)}<td>${E(sl.reason || '')}<td class=mu>${E((sl.recordedAt || '').slice(0, 10))}</tr>`).join('')}
+    </table></div></details>`);
+  scrollTo(0, 0);
 }
 function delE() {
+  const lk = checkPcrMasterLock();
+  if (lk.locked) return alert(lk.msg);
   const id = $('#f_id').value.trim();
   S.emps = S.emps.filter(x => x.id != id);
+  if (S.empHistory) delete S.empHistory[id];
+  if (S.payrollStatus) delete S.payrollStatus[id];
+  if (S.claims) delete S.claims[id];
   save(); go('m');
 }
 
@@ -2322,9 +2492,38 @@ function dry(load) {
   });
 
   if (load) {
+    const lk = checkPcrMasterLock();
+    if (lk.locked) {
+      return H($('#res'), `<div class="c bad"><b>Blocked by Payroll Control Record:</b> ${E(lk.msg)}</div>`);
+    }
+    const sapHistCol = M.hdr.indexOf('_SAP_PA0008_HIST');
+    const histByEmp = {};
+    if (sapHistCol >= 0) {
+      const idCol = M.map.indexOf('id');
+      M.rows.forEach(r => {
+        const eid = String(r[idCol] ?? '').trim();
+        if (eid && r[sapHistCol]) {
+          try { histByEmp[eid] = JSON.parse(r[sapHistCol]); } catch {}
+        }
+      });
+    }
     ok.forEach(e => {
+      const existing = S.emps.find(x => x.id == e.id);
       const i = S.emps.findIndex(x => x.id == e.id);
       i < 0 ? S.emps.push(e) : S.emps[i] = e;
+      if (histByEmp[e.id]?.length) {
+        S.empHistory[e.id] = histByEmp[e.id].map((sl, si) => ({
+          sliceId: `sap_${e.id}_${si}`,
+          validFrom: sl.validFrom,
+          validTo: sl.validTo || '9999-12-31',
+          recordedAt: new Date().toISOString(),
+          reason: 'SAP PA0008 Migration',
+          data: { ...e, basic: sl.basic, hra: sl.hra, special: sl.special, otherAllow: sl.otherAllow }
+        }));
+      } else {
+        const eff = existing ? (S.pcr?.currentPeriod || S.cfg.ym) + '-01' : (e.doj || '2026-04-01');
+        recordEmpSlice(e, eff, existing ? 'ERP Re-Migration Update' : 'ERP Migration Load', !!existing);
+      }
     });
     save();
   }
@@ -2335,40 +2534,1463 @@ function dry(load) {
 }
 
 // ============================================================================
-// 11. PAYROLL RUN ACTIONS
+// 10B. TIME MANAGEMENT & EXTERNAL TIME INTERFACE (KRONOS / SAP / WORKDAY / ADP / BIOMETRIC)
 // ============================================================================
-function runP() {
-  const ym = $('#ym').value, st = $('#rst').value, rows = [];
-  S.cfg = { ym, st };
-  for (const e of S.emps.filter(e => e.status == 'Active')) {
-    try { rows.push(calc(e, ym, S.rules, st)); }
-    catch (x) { rows.push({ id: e.id, name: e.name, err: String(x), v: {}, tr: [] }); }
+const TIME_SYSTEMS = {
+  KRONOS: {
+    id: 'KRONOS',
+    name: 'UKG Pro / Kronos (WFC & Dimensions)',
+    sigHeaders: ['personnum','paycode','paycodename','applydate','durationhours','approvalstatus','shiftcode','homecostcenter'],
+    fieldMap: {
+      id: ['personnum','personnumber','employeeid','empid','badgeid','id'],
+      name: ['personfullname','employeename','name','ename'],
+      date: ['applydate','workdate','eventdate','date','payperiod','period'],
+      paycode: ['paycode','paycodename','timecode','earningcode'],
+      hours: ['hours','durationhours','hoursworked','qty','quantity','stdaz'],
+      days: ['days','durationdays','abwtg','lopdays'],
+      amount: ['amount','moneyamount','betrg','amt'],
+      shift: ['shiftcode','shift','shiftname'],
+      approval: ['approvalstatus','approved','status','signoff']
+    }
+  },
+  SAP_TIME: {
+    id: 'SAP_TIME',
+    name: 'SAP Time Management (PA2001 / PA2002 / PA2010 / CATS)',
+    sigHeaders: ['pernr','awart','atext','abwtg','stdaz','begda','endda','lgart','anzhl','catsstatus'],
+    fieldMap: {
+      id: ['pernr','persno','empid','id'],
+      name: ['ename','name'],
+      date: ['begda','workdate','endda','period'],
+      paycode: ['awart','lgart','subty','atext','lgtxt'],
+      hours: ['stdaz','anzhl','hours','catshours'],
+      days: ['abwtg','kaltg','days','lopdays'],
+      amount: ['betrg','amount'],
+      shift: ['schkz','tprog','shift'],
+      approval: ['catsstatus','status','approved']
+    }
+  },
+  WORKDAY_TIME: {
+    id: 'WORKDAY_TIME',
+    name: 'Workday Time Tracking',
+    sigHeaders: ['workerid','timecalculationtag','timetype','reporteddate','totalhours','timeblockstatus'],
+    fieldMap: {
+      id: ['workerid','employeeid','id'],
+      name: ['worker','legalname','name'],
+      date: ['reporteddate','workdate','date','payperiod'],
+      paycode: ['timecalculationtag','timetype','timecode','paycode'],
+      hours: ['totalhours','quantity','hours'],
+      days: ['days','lopdays'],
+      amount: ['amount'],
+      shift: ['shift'],
+      approval: ['timeblockstatus','approvalstatus','status']
+    }
+  },
+  ADP_TIME: {
+    id: 'ADP_TIME',
+    name: 'ADP Time & Attendance (Workforce Now / eTIME)',
+    sigHeaders: ['associateid','fileid','timecardcode','hoursworked','workdate','managerapproved'],
+    fieldMap: {
+      id: ['associateid','fileid','empid','id'],
+      name: ['associatename','name'],
+      date: ['workdate','paydate','date','period'],
+      paycode: ['timecardcode','paycode','earningcode'],
+      hours: ['hoursworked','hours','qty'],
+      days: ['days'],
+      amount: ['amount'],
+      shift: ['shift'],
+      approval: ['managerapproved','approved','status']
+    }
+  },
+  BIOMETRIC: {
+    id: 'BIOMETRIC',
+    name: 'Biometric / India HRMS (eSSL / Matrix COSEC / Zoho / greytHR)',
+    sigHeaders: ['empcode','absentdays','lopdays','othours','doubleothours','nightshifts','shiftallowance','presentdays'],
+    fieldMap: {
+      id: ['empcode','employeecode','empid','pernr','id'],
+      name: ['employeename','empname','name'],
+      date: ['month','period','payperiod','date'],
+      paycode: ['paycode','leavetype','code'],
+      hours: ['hours'],
+      days: ['days'],
+      amount: ['amount'],
+      shift: ['shift'],
+      approval: ['status','approved']
+    }
+  },
+  GENERIC_TIME: {
+    id: 'GENERIC_TIME',
+    name: 'Generic Time Interface (CSV / JSON / XML / XLSX / ZIP)',
+    sigHeaders: [],
+    fieldMap: {
+      id: ['id','empid','employeeid','pernr','empcode','personnum','workerid','associateid'],
+      name: ['name','employeename','ename','worker'],
+      date: ['date','applydate','workdate','begda','period','month','payperiod'],
+      paycode: ['paycode','code','timecode','awart','lgart','timetype','type'],
+      hours: ['hours','hrs','qty','quantity','stdaz','anzhl'],
+      days: ['days','abwtg'],
+      amount: ['amount','amt','betrg'],
+      shift: ['shift','shiftcode'],
+      approval: ['approvalstatus','approved','status']
+    }
   }
-  S.run = { ym, st, rv: S.rules.version, h: hash(JSON.stringify(S.rules)), at: Date.now(), rows };
-  if (!S.runs) S.runs = {};
-  S.runs[ym] = S.run;
+};
+
+const TIME_BUCKETS = [
+  ['LOP_DAYS', 'LOP Days (Loss of Pay)'],
+  ['LOP_HOURS', 'LOP Hours (Auto-converted to Days)'],
+  ['OT_HOURS', 'Overtime Hours (Regular OT)'],
+  ['DOUBLE_OT_HOURS', 'Double / Holiday OT Hours'],
+  ['NIGHT_SHIFTS', 'Night / Special Shifts (Count)'],
+  ['DIRECT_ALLOW', 'Direct Time Allowance (INR)'],
+  ['WORKED_HOURS', 'Worked / Regular Hours (Info)'],
+  ['IGNORE', 'Ignore / Paid Leave']
+];
+
+function detectTimeSystem(hdr) {
+  const nh = hdr.map(nm);
+  let best = 'GENERIC_TIME', bestSc = 0;
+  for (const id of ['KRONOS', 'SAP_TIME', 'WORKDAY_TIME', 'ADP_TIME', 'BIOMETRIC']) {
+    const sc = TIME_SYSTEMS[id].sigHeaders.reduce((a, sh) => a + (nh.includes(sh) ? 3 : 0), 0);
+    if (sc > bestSc) { bestSc = sc; best = id; }
+  }
+  return best;
+}
+
+function makeTimeSample(sys) {
+  const ym = TM_UI.ym || S.pcr?.currentPeriod || S.cfg.ym;
+  const emps = S.emps.filter(e => e.status === 'Active').slice(0, 6);
+  const pool = emps.length ? emps : [
+    { id:'E001', name:'Ravi Kumar', plant:'Erode' },
+    { id:'E002', name:'Meena S', plant:'Chennai' },
+    { id:'E003', name:'Arun P', plant:'Erode' },
+    { id:'E006', name:'Divya M', plant:'Chennai' }
+  ];
+  const e0 = pool[0], e1 = pool[1] || pool[0], e2 = pool[2] || pool[0], e3 = pool[3] || pool[0];
+
+  if (sys === 'KRONOS') {
+    const rows = [
+      ['PersonNum','PersonFullName','ApplyDate','PayCode','DurationHours','DurationDays','ShiftCode','HomeCostCenter','ApprovalStatus'],
+      [e0.id, e0.name, `${ym}-12`, 'OT1.5', '12', '', 'SHIFT_A', 'IN01PRD01', 'Approved'],
+      [e0.id, e0.name, `${ym}-18`, 'NIGHT_SHIFT', '8', '5', 'SHIFT_C', 'IN01PRD01', 'Approved'],
+      [e1.id, e1.name, `${ym}-10`, 'UNPAID_LEAVE', '', '2', 'SHIFT_A', 'IN01CHN01', 'Approved'],
+      [e1.id, e1.name, `${ym}-22`, 'HOL_OT', '8', '', 'SHIFT_A', 'IN01CHN01', 'Approved'],
+      [e2.id, e2.name, `${ym}-15`, 'NIGHT_SHIFT', '', '10', 'SHIFT_C', 'IN01PRD02', 'Approved'],
+      [e3.id, e3.name, `${ym}-20`, 'OT1.5', '6', '', 'SHIFT_B', 'IN01CHN02', 'Pending']
+    ];
+    $('#tm_src').value = out(rows);
+  } else if (sys === 'SAP_TIME') {
+    const ymd = ym.replace('-', '');
+    const lines = [
+      'SAP PA2001 / PA2010 Time & Remuneration Interface Export',
+      'PERNR;ENAME;BEGDA;ENDDA;AWART;ATEXT;ABWTG;STDAZ;BETRG;STATUS',
+      `${e0.id};${e0.name};${ymd}10;${ymd}11;0200;Loss of Pay (Unpaid);2.0;16.0;0.00;Approved`,
+      `${e1.id};${e1.name};${ymd}14;${ymd}14;2005;Overtime Hours;0;10.5;0.00;Approved`,
+      `${e2.id};${e2.name};${ymd}01;${ymd}28;2010;Shift Allowance;0;0;1500.00;Approved`
+    ];
+    $('#tm_src').value = lines.join('\n');
+  } else if (sys === 'BIOMETRIC') {
+    const rows = [
+      ['EmpCode','EmployeeName','Month','PresentDays','LOP_Days','OT_Hours','Double_OT_Hours','Night_Shifts','Shift_Allowance'],
+      [e0.id, e0.name, ym, '29', '2', '8', '0', '6', '0'],
+      [e1.id, e1.name, ym, '31', '0', '14', '8', '0', '0'],
+      [e2.id, e2.name, ym, '30', '1', '0', '0', '10', '500']
+    ];
+    $('#tm_src').value = out(rows);
+  } else if (sys === 'WORKDAY_TIME') {
+    const payload = {
+      Report_Entry: [
+        { Worker_ID: e0.id, Legal_Name: e0.name, Reported_Date: `${ym}-12`, Time_Calculation_Tag: 'OVERTIME', Total_Hours: 10, Time_Block_Status: 'Approved' },
+        { Worker_ID: e1.id, Legal_Name: e1.name, Reported_Date: `${ym}-16`, Time_Calculation_Tag: 'UNPAID_HRS', Total_Hours: 16, Time_Block_Status: 'Approved' },
+        { Worker_ID: e2.id, Legal_Name: e2.name, Reported_Date: `${ym}-20`, Time_Calculation_Tag: 'NIGHT_SHIFT', Quantity: 8, Time_Block_Status: 'Approved' }
+      ]
+    };
+    $('#tm_src').value = JSON.stringify(payload, null, 2);
+  }
+  stageTimeImport();
+}
+
+function stageTimeImport() {
+  const txt = $('#tm_src')?.value || '';
+  if (!txt.trim()) return;
+  let parsed;
+  try { parsed = parseRawTable(txt); }
+  catch (e) { return H($('#tm_preview'), `<div class="c bad">Could not parse time file: ${E(String(e))}</div>`); }
+
+  const hr = findHeaderRow(parsed.R);
+  const hdr = parsed.R[hr] || [];
+  const rows = parsed.R.slice(hr + 1).filter(r => r.some(x => String(x ?? '').trim() !== ''));
+  if (!rows.length) return H($('#tm_preview'), '<div class="c bad">No time data rows found.</div>');
+
+  const sysId = detectTimeSystem(hdr);
+  const sysProf = TIME_SYSTEMS[sysId] || TIME_SYSTEMS.GENERIC_TIME;
+  const nh = hdr.map(nm);
+  const findCol = aliases => {
+    for (const a of aliases) {
+      const i = nh.indexOf(a);
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const ci = {
+    id: findCol(sysProf.fieldMap.id),
+    name: findCol(sysProf.fieldMap.name),
+    date: findCol(sysProf.fieldMap.date),
+    paycode: findCol(sysProf.fieldMap.paycode),
+    hours: findCol(sysProf.fieldMap.hours),
+    days: findCol(sysProf.fieldMap.days),
+    amount: findCol(sysProf.fieldMap.amount),
+    shift: findCol(sysProf.fieldMap.shift),
+    approval: findCol(sysProf.fieldMap.approval),
+    wLop: findCol(['lopdays','lop','absentdays','unpaiddays','lwpdays']),
+    wOt: findCol(['othours','othrs','overtimehours','overtime']),
+    wDot: findCol(['doubleothours','doubleothrs','holidayothours','holot']),
+    wShift: findCol(['nightshifts','shiftcount','shifts']),
+    wAllow: findCol(['shiftallowance','timeallowance','directallow','shiftamt'])
+  };
+
+  const isWide = ci.paycode < 0 && (ci.wLop >= 0 || ci.wOt >= 0 || ci.wDot >= 0 || ci.wShift >= 0 || ci.wAllow >= 0);
+  const cfg = S.timeCfg || DEFAULT_TIME_CFG;
+  const pcMap = cfg.paycodeMap || DEFAULT_TIME_CFG.paycodeMap;
+  const stdDayHrs = Math.max(1, +cfg.stdHoursPerDay || 8);
+
+  const byEmp = {};
+  const exceptions = [];
+  const periodVotes = {};
+  let skippedUnapproved = 0;
+
+  const ensureEmp = (id, name) => {
+    if (!byEmp[id]) {
+      const m = S.emps.find(x => x.id == id);
+      byEmp[id] = {
+        id, name: m?.name || name || id, known: !!m,
+        lopDays: 0, otHours: 0, doubleOtHours: 0, nightShifts: 0, directAllow: 0, workedHours: 0,
+        source: sysProf.id, lines: 0, notes: []
+      };
+    }
+    return byEmp[id];
+  };
+
+  rows.forEach((r, idx) => {
+    const rowNum = hr + idx + 2;
+    const id = ci.id >= 0 ? String(r[ci.id] ?? '').trim() : '';
+    if (!id) { exceptions.push({ row: rowNum, id: '-', msg: 'Missing employee ID' }); return; }
+
+    if (ci.date >= 0 && r[ci.date]) {
+      const p = parsePeriod(r[ci.date], false) || (parseDate(r[ci.date]) ? parseDate(r[ci.date]).slice(0, 7) : '');
+      if (p) periodVotes[p] = (periodVotes[p] || 0) + 1;
+    }
+
+    if (cfg.approvedOnly && ci.approval >= 0) {
+      const ap = String(r[ci.approval] ?? '').trim();
+      if (ap && /^(pending|rejected|draft|unapproved|open|0|false|no|n)$/i.test(ap)) {
+        skippedUnapproved++;
+        exceptions.push({ row: rowNum, id, msg: `Skipped (${ap}) — Approval Gate enabled` });
+        return;
+      }
+    }
+
+    const rec = ensureEmp(id, ci.name >= 0 ? String(r[ci.name] ?? '').trim() : '');
+    if (!rec.known) exceptions.push({ row: rowNum, id, msg: 'Employee ID not found in Master Data (will still stage if loaded)' });
+
+    if (isWide) {
+      const lop = ci.wLop >= 0 ? (parseNum(r[ci.wLop]) || 0) : 0;
+      const ot = ci.wOt >= 0 ? (parseNum(r[ci.wOt]) || 0) : 0;
+      const dot = ci.wDot >= 0 ? (parseNum(r[ci.wDot]) || 0) : 0;
+      const sh = ci.wShift >= 0 ? (parseNum(r[ci.wShift]) || 0) : 0;
+      const alw = ci.wAllow >= 0 ? (parseNum(r[ci.wAllow]) || 0) : 0;
+      rec.lopDays = r2(rec.lopDays + Math.max(0, lop));
+      rec.otHours = r2(rec.otHours + Math.max(0, ot));
+      rec.doubleOtHours = r2(rec.doubleOtHours + Math.max(0, dot));
+      rec.nightShifts = r2(rec.nightShifts + Math.max(0, sh));
+      rec.directAllow = r2(rec.directAllow + Math.max(0, alw));
+      rec.lines++;
+    } else {
+      const rawCode = ci.paycode >= 0 ? String(r[ci.paycode] ?? '').trim() : '';
+      const ck = nmCode(rawCode);
+      const bucket = pcMap[ck] || pcMap[rawCode.toUpperCase()] || (/lop|unpaid|absent|lwp/i.test(rawCode) ? 'LOP_DAYS' : /double|hol.*ot|ot2/i.test(rawCode) ? 'DOUBLE_OT_HOURS' : /ot|overtime/i.test(rawCode) ? 'OT_HOURS' : /night|shift/i.test(rawCode) ? 'NIGHT_SHIFTS' : '');
+      if (!bucket) { exceptions.push({ row: rowNum, id, msg: `Unmapped time paycode "${rawCode}" — add in Interface Setup` }); return; }
+      if (bucket === 'IGNORE') return;
+      const hrs = ci.hours >= 0 ? (parseNum(r[ci.hours]) || 0) : 0;
+      const days = ci.days >= 0 ? (parseNum(r[ci.days]) || 0) : 0;
+      const amt = ci.amount >= 0 ? (parseNum(r[ci.amount]) || 0) : 0;
+
+      if (bucket === 'LOP_DAYS') rec.lopDays = r2(rec.lopDays + (days > 0 ? days : hrs / stdDayHrs));
+      else if (bucket === 'LOP_HOURS') rec.lopDays = r2(rec.lopDays + (hrs > 0 ? hrs / stdDayHrs : days));
+      else if (bucket === 'OT_HOURS') rec.otHours = r2(rec.otHours + (hrs > 0 ? hrs : days * stdDayHrs));
+      else if (bucket === 'DOUBLE_OT_HOURS') rec.doubleOtHours = r2(rec.doubleOtHours + (hrs > 0 ? hrs : days * stdDayHrs));
+      else if (bucket === 'NIGHT_SHIFTS') rec.nightShifts = r2(rec.nightShifts + (days > 0 ? days : (hrs > 0 ? Math.max(1, Math.round(hrs / stdDayHrs)) : 1)));
+      else if (bucket === 'DIRECT_ALLOW') rec.directAllow = r2(rec.directAllow + (amt > 0 ? amt : hrs));
+      else if (bucket === 'WORKED_HOURS') rec.workedHours = r2(rec.workedHours + hrs);
+      rec.lines++;
+    }
+  });
+
+  const detectedYm = Object.entries(periodVotes).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const targetYm = (cfg.autoDetectPeriod && detectedYm) ? detectedYm : (TM_UI.ym || S.pcr?.currentPeriod || S.cfg.ym);
+  if (cfg.autoDetectPeriod && detectedYm) {
+    TM_UI.ym = detectedYm;
+    if ($('#tm_ym')) $('#tm_ym').value = detectedYm;
+  }
+
+  const [yy, mm] = targetYm.split('-').map(Number);
+  const wd = new Date(yy, mm, 0).getDate();
+  const stagedList = Object.values(byEmp).map(r => {
+    const m = S.emps.find(x => x.id == r.id);
+    const est = m ? calcTimeValuation(m, targetYm, wd, r) : { otPay: 0, shiftAllow: 0 };
+    if (r.otHours + r.doubleOtHours > 120) exceptions.push({ row: '-', id: r.id, msg: `High OT warning: ${r.otHours + r.doubleOtHours} hrs exceeds 120 hrs/month` });
+    return { ...r, estOtPay: est.otPay, estShiftAllow: est.shiftAllow };
+  });
+
+  TM_STAGED = { ym: targetYm, sysId, sysName: sysProf.name, format: parsed.format, layout: isWide ? 'wide' : 'long', rows: stagedList, exceptions, skippedUnapproved };
+
+  H($('#tm_preview'), `<div class=c>
+    <div class=row>
+      <h2 style="margin:0">Time Dry Run: ${E(sysProf.name)}</h2>
+      <span class=pill>${E(parsed.format)} / ${TM_STAGED.layout}</span>
+      <span class=pill>Target Period: ${E(targetYm)}</span>
+      <span class=pill>${stagedList.length} employee(s)</span>
+      ${skippedUnapproved ? `<span class="pill wn">${skippedUnapproved} unapproved skipped</span>` : ''}
+    </div>
+    <div class=mu style="margin-top:4px">Valuation Rules: OT ${cfg.otMultiplier}x on ${cfg.otBasis} | Double OT ${cfg.doubleOtMultiplier}x | Shift Allow Rs. ${cfg.shiftAllowRate}/shift | Policy: ${cfg.dupPolicy}.</div>
+    <div class=t style="margin-top:6px"><table>
+      <tr><th>ID<th>Name<th>Master<th class=r>LOP Days<th class=r>OT Hrs<th class=r>2x OT Hrs<th class=r>Shifts<th class=r>Direct Amt<th class=r>Est. OT Pay<th class=r>Est. Shift Pay</tr>
+      ${stagedList.map(r => `<tr>
+        <td>${E(r.id)}<td>${E(r.name)}<td class="${r.known ? 'ok' : 'wn'}">${r.known ? 'Matched' : 'Not in Master'}
+        <td class=r>${r.lopDays}<td class=r>${r.otHours}<td class=r>${r.doubleOtHours}
+        <td class=r>${r.nightShifts}<td class=r>${fmtINR(r.directAllow)}
+        <td class=r>${fmtINR(r.estOtPay)}<td class=r>${fmtINR(r.estShiftAllow)}
+      </tr>`).join('')}
+    </table></div>
+    ${exceptions.length ? `<details open><summary>Exceptions / Warnings (${exceptions.length})</summary><div class=t><table><tr><th>Row<th>ID<th>Details</tr>${exceptions.map(x => `<tr><td>${x.row}<td>${E(x.id)}<td class="wn wrap">${E(x.msg)}</tr>`).join('')}</table></div></details>` : '<div class=ok style="margin-top:6px">Zero exceptions. Ready to load into Time Ledger.</div>'}
+    <div class=row style="margin-top:8px">
+      <button class=sm onclick="commitTimeImport()">Load to Time Ledger (${E(targetYm)})</button>
+      <button class="sm s" onclick="TM_STAGED=null;H($('#tm_preview'),'')">Discard Staging</button>
+    </div>
+  </div>`);
+}
+
+function commitTimeImport() {
+  if (!TM_STAGED) return;
+  const ym = TM_STAGED.ym;
+  const lk = checkPcrMasterLock(ym);
+  if (lk.locked) return alert('Blocked by Payroll Control Record: ' + lk.msg);
+  if (S.pcr?.earliestRetroPeriod && ym < S.pcr.earliestRetroPeriod) {
+    return alert(`Period ${ym} is earlier than Earliest Retroactive Period (${S.pcr.earliestRetroPeriod}).`);
+  }
+
+  if (!S.timeData) S.timeData = {};
+  if (!S.timeData[ym]) S.timeData[ym] = {};
+  const acc = S.timeCfg?.dupPolicy === 'accumulate';
+  let retroTriggered = 0;
+
+  for (const r of TM_STAGED.rows) {
+    const prev = acc ? S.timeData[ym][r.id] : null;
+    S.timeData[ym][r.id] = {
+      id: r.id,
+      lopDays: r2((prev?.lopDays || 0) + r.lopDays),
+      otHours: r2((prev?.otHours || 0) + r.otHours),
+      doubleOtHours: r2((prev?.doubleOtHours || 0) + r.doubleOtHours),
+      nightShifts: r2((prev?.nightShifts || 0) + r.nightShifts),
+      directAllow: r2((prev?.directAllow || 0) + r.directAllow),
+      source: r.source,
+      updatedAt: new Date().toISOString()
+    };
+    if (triggerTimeRetroIfAccounted(r.id, ym, `${r.source} time interface update for ${ym}`)) retroTriggered++;
+  }
+  const n = TM_STAGED.rows.length;
+  TM_STAGED = null;
+  save();
+  TM_UI.sub = 'ledger';
+  TM_UI.ym = ym;
+  go('tm');
+  alert(`Loaded time data for ${n} employee(s) into period ${ym}.${retroTriggered ? `\n\nRetroactive Trigger (PA0003): ${retroTriggered} employee(s) already accounted for ${ym} — queued for automatic retro recalculation in the next payroll run.` : ''}`);
+}
+
+function saveManualTimeEntry() {
+  const ym = $('#tm_m_ym')?.value || TM_UI.ym || S.cfg.ym;
+  const lk = checkPcrMasterLock(ym);
+  if (lk.locked) return alert('Blocked by Payroll Control Record: ' + lk.msg);
+  if (S.pcr?.earliestRetroPeriod && ym < S.pcr.earliestRetroPeriod) {
+    return alert(`Period ${ym} is earlier than Earliest Retroactive Period (${S.pcr.earliestRetroPeriod}).`);
+  }
+  const id = ($('#tm_m_id')?.value || '').trim();
+  if (!id) return alert('Select or enter an Employee ID.');
+  if (!S.timeData) S.timeData = {};
+  if (!S.timeData[ym]) S.timeData[ym] = {};
+  S.timeData[ym][id] = {
+    id,
+    lopDays: Math.max(0, parseNum($('#tm_m_lop').value) || 0),
+    otHours: Math.max(0, parseNum($('#tm_m_ot').value) || 0),
+    doubleOtHours: Math.max(0, parseNum($('#tm_m_dot').value) || 0),
+    nightShifts: Math.max(0, parseNum($('#tm_m_sh').value) || 0),
+    directAllow: Math.max(0, parseNum($('#tm_m_alw').value) || 0),
+    source: 'MANUAL',
+    updatedAt: new Date().toISOString()
+  };
+  const triggered = triggerTimeRetroIfAccounted(id, ym, `Manual time adjustment for ${ym}`);
+  save(); go('tm');
+  if (triggered) alert(`Saved manual time for ${id} (${ym}). Retroactive accounting trigger queued in PA0003 for next payroll run.`);
+}
+
+function delTimeEntry(ym, id) {
+  const lk = checkPcrMasterLock(ym);
+  if (lk.locked) return alert('Blocked by Payroll Control Record: ' + lk.msg);
+  if (S.timeData?.[ym]) delete S.timeData[ym][id];
+  save(); go('tm');
+}
+
+function clearPeriodTime(ym) {
+  const lk = checkPcrMasterLock(ym);
+  if (lk.locked) return alert('Blocked by Payroll Control Record: ' + lk.msg);
+  if (!confirm(`Clear all time records for period ${ym}?`)) return;
+  if (S.timeData) delete S.timeData[ym];
+  save(); go('tm');
+}
+
+function saveTimeSetup() {
+  S.timeCfg = {
+    ...S.timeCfg,
+    connector: $('#tc_conn')?.value || 'KRONOS',
+    stdHoursPerDay: Math.max(1, parseFloat($('#tc_dayhrs')?.value) || 8),
+    monthlyStdHours: Math.max(0, parseFloat($('#tc_mohrs')?.value) || 0),
+    otBasis: $('#tc_basis')?.value || 'BASIC',
+    otMultiplier: Math.max(1, parseFloat($('#tc_otm')?.value) || 2.0),
+    doubleOtMultiplier: Math.max(1, parseFloat($('#tc_dotm')?.value) || 2.0),
+    shiftAllowRate: Math.max(0, parseFloat($('#tc_shrate')?.value) || 150),
+    approvedOnly: !!$('#tc_appr')?.checked,
+    autoDetectPeriod: !!$('#tc_autoym')?.checked,
+    dupPolicy: $('#tc_dup')?.value || 'replace'
+  };
+  save();
+  H($('#tc_msg'), '<span class=ok>Time interface settings saved.</span>');
+}
+
+function addTimePaycodeMapping() {
+  const code = nmCode($('#tc_newcode')?.value || '');
+  const bucket = $('#tc_newbkt')?.value || '';
+  if (!code || !bucket) return;
+  S.timeCfg.paycodeMap[code] = bucket;
+  save(); go('tm');
+}
+
+function delTimePaycodeMapping(code) {
+  delete S.timeCfg.paycodeMap[code];
+  save(); go('tm');
+}
+
+function renderTimeTab() {
+  if (!TM_UI.ym) TM_UI.ym = S.pcr?.currentPeriod || S.cfg.ym;
+  const ym = TM_UI.ym;
+  const periodMap = S.timeData?.[ym] || {};
+  const periodEntries = Object.values(periodMap);
+  const allPeriods = Object.keys(S.timeData || {}).filter(k => Object.keys(S.timeData[k] || {}).length).sort();
+  const cfg = S.timeCfg || DEFAULT_TIME_CFG;
+
+  let body = '';
+  if (TM_UI.sub === 'import') {
+    body = `<div class=c>
+      <h2>Import External Time &amp; Attendance Data</h2>
+      <div class=mu>Natively auto-detects and maps <b>UKG / Kronos</b>, <b>SAP Time (PA2001/2002/2010/CATS)</b>, <b>Workday Time Tracking</b>, <b>ADP eTIME</b>, <b>Biometric (eSSL/COSEC/Zoho/greytHR)</b>, and generic <b>CSV/TSV/JSON/XML/.xlsx/.zip</b> files.</div>
+      <div class=g>
+        <div><label class=mu>Target Payroll Period (fallback if file has no dates)<input type=month id=tm_ym value="${E(ym)}" onchange="TM_UI.ym=this.value"></label></div>
+        <div><label class=mu>Active Approval Gate<input value="${cfg.approvedOnly ? 'Approved Records Only' : 'All Records (incl. Pending)'}" disabled></label></div>
+      </div>
+      <textarea id=tm_src placeholder="Paste Kronos, SAP PA2001/2010, Workday, ADP, or Biometric time export — or choose a file below"></textarea>
+      <input type=file accept=".csv,.tsv,.txt,.json,.ndjson,.jsonl,.xml,.xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,text/*" onchange="rd(this,'tm_src',()=>stageTimeImport(),'migrate')">
+      <div class=g4>
+        <button class=s onclick="makeTimeSample('KRONOS')">Sample: Kronos</button>
+        <button class=s onclick="makeTimeSample('SAP_TIME')">Sample: SAP Time</button>
+        <button class=s onclick="makeTimeSample('BIOMETRIC')">Sample: Biometric</button>
+        <button class=s onclick="makeTimeSample('WORKDAY_TIME')">Sample: Workday</button>
+      </div>
+      <button onclick="stageTimeImport()">Auto-Detect, Map &amp; Preview Time Data</button>
+    </div>
+    <div id=tm_preview></div>`;
+  } else if (TM_UI.sub === 'ledger') {
+    const [yy, mm] = ym.split('-').map(Number);
+    const wd = new Date(yy, mm, 0).getDate();
+    body = `<div class=c>
+      <div class=row style="justify-content:space-between">
+        <h2 style="margin:0">Period Time Ledger (${E(ym)})</h2>
+        <span class=pill>${periodEntries.length} employee(s)</span>
+      </div>
+      <div class=g style="margin-top:6px">
+        <div><label class=mu>Select Period<input type=month id=tm_m_ym value="${E(ym)}" onchange="TM_UI.ym=this.value;go('tm')"></label></div>
+        <div><label class=mu>Periods with Loaded Time Data<select onchange="if(this.value){TM_UI.ym=this.value;go('tm')}"><option value="">Jump to period (${allPeriods.length})...</option>${allPeriods.map(p => `<option value="${p}" ${p == ym ? 'selected' : ''}>${p} (${Object.keys(S.timeData[p]).length} emp)</option>`).join('')}</select></label></div>
+      </div>
+      <details>
+        <summary>Add / Edit Manual Time Entry for ${E(ym)}</summary>
+        <div class=g3 style="margin-top:6px">
+          <div><label class=mu>Employee<select id=tm_m_id><option value="">-- Select Employee --</option>${S.emps.map(e => `<option value="${E(e.id)}">${E(e.id)} — ${E(e.name)}</option>`).join('')}</select></label></div>
+          <div><label class=mu>LOP Days<input id=tm_m_lop type=number step=0.5 value=0></label></div>
+          <div><label class=mu>Regular OT Hours<input id=tm_m_ot type=number step=0.5 value=0></label></div>
+          <div><label class=mu>Double / Holiday OT Hrs<input id=tm_m_dot type=number step=0.5 value=0></label></div>
+          <div><label class=mu>Night / Special Shifts<input id=tm_m_sh type=number step=1 value=0></label></div>
+          <div><label class=mu>Direct Time Allowance (INR)<input id=tm_m_alw type=number step=10 value=0></label></div>
+        </div>
+        <button class=sm onclick="saveManualTimeEntry()">Save Time Entry</button>
+      </details>
+
+      ${periodEntries.length ? `<div class=t style="margin-top:8px"><table>
+        <tr><th>ID<th>Name<th>Source<th class=r>LOP Days<th class=r>OT Hrs<th class=r>2x OT<th class=r>Shifts<th class=r>Direct Amt<th class=r>OT Pay<th class=r>Shift Allow<th>Action</tr>
+        ${periodEntries.map(r => {
+          const emp = S.emps.find(x => x.id == r.id);
+          const tv = emp ? calcTimeValuation(emp, ym, wd, r) : { otPay: 0, shiftAllow: 0 };
+          return `<tr>
+            <td>${E(r.id)}<td>${E(emp?.name || r.id)}<td><span class=pill>${E(r.source || 'TIME')}</span>
+            <td class=r>${r.lopDays}<td class=r>${r.otHours}<td class=r>${r.doubleOtHours}
+            <td class=r>${r.nightShifts}<td class=r>${fmtINR(r.directAllow)}
+            <td class=r>${fmtINR(tv.otPay)}<td class=r>${fmtINR(tv.shiftAllow)}
+            <td><button class="btn-xs s" onclick="delTimeEntry('${E(ym)}','${E(r.id)}')">Del</button>
+          </tr>`;
+        }).join('')}
+      </table></div>
+      <div class=row style="margin-top:8px">
+        <button class="sm s" onclick="dl('time-ledger-${E(ym)}.csv',out([['id','lopDays','otHours','doubleOtHours','nightShifts','directAllow','source'],...Object.values(S.timeData['${E(ym)}']||{}).map(r=>[r.id,r.lopDays,r.otHours,r.doubleOtHours,r.nightShifts,r.directAllow,r.source])]),'text/csv')">Export Time CSV</button>
+        <button class="sm bad-btn" onclick="clearPeriodTime('${E(ym)}')">Clear Period Time</button>
+      </div>` : `<div class=mu style="margin-top:8px">No time interface data loaded for ${E(ym)} yet. Payroll will use Master default LOP days.</div>`}
+    </div>`;
+  } else {
+    const mapEntries = Object.entries(cfg.paycodeMap || {}).sort((a, b) => a[0].localeCompare(b[0]));
+    body = `<div class=c>
+      <h2>Time Interface Setup &amp; Valuation Rules</h2>
+      <div class=mu>Configure how external time systems (Kronos, SAP, Workday, ADP, Biometric) map into PayCore's payroll calculation engine.</div>
+      <div class=g3 style="margin-top:6px">
+        <div><label class=mu>Primary Time System<select id=tc_conn>${Object.values(TIME_SYSTEMS).map(s => `<option value="${s.id}" ${cfg.connector == s.id ? 'selected' : ''}>${E(s.name)}</option>`).join('')}</select></label></div>
+        <div><label class=mu>Standard Shift Hours / Day<input id=tc_dayhrs type=number step=0.5 value="${cfg.stdHoursPerDay}"></label></div>
+        <div><label class=mu>Monthly Std Hours (0 = Days x ShiftHrs)<input id=tc_mohrs type=number value="${cfg.monthlyStdHours}"></label></div>
+        <div><label class=mu>Overtime Wage Basis<select id=tc_basis><option value=BASIC ${cfg.otBasis=='BASIC'?'selected':''}>Basic Pay</option><option value=GROSS ${cfg.otBasis=='GROSS'?'selected':''}>Monthly Fixed Gross</option></select></label></div>
+        <div><label class=mu>Regular OT Multiplier (Factories Act = 2.0x)<input id=tc_otm type=number step=0.25 value="${cfg.otMultiplier}"></label></div>
+        <div><label class=mu>Holiday / Double OT Multiplier<input id=tc_dotm type=number step=0.25 value="${cfg.doubleOtMultiplier}"></label></div>
+        <div><label class=mu>Night / Shift Allowance Rate (INR / Shift)<input id=tc_shrate type=number value="${cfg.shiftAllowRate}"></label></div>
+        <div><label class=mu>Re-Import Duplicate Policy<select id=tc_dup><option value=replace ${cfg.dupPolicy=='replace'?'selected':''}>Replace Employee Period Entry</option><option value=accumulate ${cfg.dupPolicy=='accumulate'?'selected':''}>Accumulate / Sum Multiple Batches</option></select></label></div>
+      </div>
+      <label class=chk><input type=checkbox id=tc_appr ${cfg.approvedOnly ? 'checked' : ''}> Approval Gate: Import only Approved time records (skip Pending/Rejected)</label>
+      <label class=chk><input type=checkbox id=tc_autoym ${cfg.autoDetectPeriod ? 'checked' : ''}> Auto-detect target payroll period from file dates (ApplyDate / BEGDA / Month)</label>
+      <button class=sm onclick="saveTimeSetup()">Save Interface Configuration</button>
+      <div id=tc_msg class=mu style="margin-top:4px"></div>
+    </div>
+
+    <div class=c>
+      <h2>Paycode Mapping Dictionary (${mapEntries.length} codes)</h2>
+      <div class=mu>Maps source system paycodes (Kronos, SAP AWART/LGART, Workday tags, ADP codes) to PayCore time buckets.</div>
+      <div class=g3 style="margin-top:6px">
+        <input id=tc_newcode placeholder="Source Paycode (e.g. OT1.5, SHIFT_B)">
+        <select id=tc_newbkt>${TIME_BUCKETS.map(([k, l]) => `<option value="${k}">${E(l)}</option>`).join('')}</select>
+        <button onclick="addTimePaycodeMapping()">Add / Update Code</button>
+      </div>
+      <details open><summary>View / Manage Mapped Paycodes</summary>
+      <div class=t style="margin-top:6px"><table>
+        <tr><th>Source Paycode<th>PayCore Time Bucket<th>Action</tr>
+        ${mapEntries.map(([code, bkt]) => `<tr><td><b>${E(code)}</b><td>${E(bkt)}<td><button class="btn-xs s" onclick="delTimePaycodeMapping('${E(code)}')">Remove</button></tr>`).join('')}
+      </table></div></details>
+    </div>`;
+  }
+
+  return `${renderPcrLockBanner('Time Management', ym)}
+    <div class=c>
+      <div class=row>
+        <h2 style="margin:0">Time Management &amp; Interfaces</h2>
+        <span class=pill>Period: ${E(ym)}</span>
+        <span class=pill>${periodEntries.length} emp loaded</span>
+        <span class=pill>${allPeriods.length} period(s) stored</span>
+      </div>
+      <div class=tabs style="margin-top:8px">
+        <button class="${TM_UI.sub == 'import' ? 'on' : ''}" onclick="TM_UI.sub='import';go('tm')">1. Interface Import</button>
+        <button class="${TM_UI.sub == 'ledger' ? 'on' : ''}" onclick="TM_UI.sub='ledger';go('tm')">2. Time Ledger &amp; Entry</button>
+        <button class="${TM_UI.sub == 'setup' ? 'on' : ''}" onclick="TM_UI.sub='setup';go('tm')">3. Interface Setup</button>
+      </div>
+    </div>${body}`;
+}
+
+// ============================================================================
+// 11. BI-TEMPORAL RETROACTIVE ACCOUNTING ENGINE (PA0003 / FOR-IN LEDGER /
+//     /551 /553 /552 /561), CONTROL RECORD (PA03) & MULTI-PERIOD RUNNER
+// ============================================================================
+function nextYm(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+function prevYm(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+function minYmStr(a, b) {
+  if (!a) return b || '';
+  if (!b) return a || '';
+  return a <= b ? a : b;
+}
+
+function maxYmStr(a, b) {
+  if (!a) return b || '';
+  if (!b) return a || '';
+  return a >= b ? a : b;
+}
+
+function fyStartOf(ym) {
+  const [y, m] = String(ym || '2026-04').split('-').map(Number);
+  return m >= 4 ? y : y - 1;
+}
+
+function prevDayIso(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d) - 86400000);
+  return dt.toISOString().slice(0, 10);
+}
+
+function calcAnnualTaxTotal(annualGross) {
+  const T = ST().tax;
+  const ti = Math.max(0, annualGross - T.sd);
+  let tax = 0, p = 0;
+  for (const [l, r] of T.slabs) {
+    if (ti > p) tax += (Math.min(ti, l) - p) * r;
+    p = l;
+  }
+  tax = ti <= T.rebLim ? Math.max(0, tax - T.rebate) : Math.min(tax, ti - T.rebLim);
+  return r2(tax * (1 + T.cess));
+}
+
+function ensureEmpHistory(emp) {
+  if (!S.empHistory) S.empHistory = {};
+  if (!S.empHistory[emp.id] || !S.empHistory[emp.id].length) {
+    S.empHistory[emp.id] = [{
+      sliceId: 'init_' + emp.id,
+      validFrom: emp.doj || '2020-01-01',
+      validTo: '9999-12-31',
+      recordedAt: new Date().toISOString(),
+      reason: 'Baseline Master',
+      data: { ...emp }
+    }];
+  }
+  return S.empHistory[emp.id];
+}
+
+function ensurePayrollStatus(empId) {
+  if (!S.payrollStatus) S.payrollStatus = {};
+  if (!S.payrollStatus[empId]) {
+    // Infer accountedTo from any existing saved runs if migrating from v6
+    const runYms = Object.keys(S.runs || {}).filter(ym => S.runs[ym]?.rows?.some(r => r.id == empId && !r.err)).sort();
+    S.payrollStatus[empId] = {
+      accountedTo: runYms.length ? runYms[runYms.length - 1] : '',
+      earliestMdChange: '',
+      earliestTimeChange: '',
+      retroLocked: false,
+      lastTriggerReason: ''
+    };
+  }
+  return S.payrollStatus[empId];
+}
+
+function recordEmpSlice(emp, validFrom, reason = 'Master Update', checkRetroTrigger = true) {
+  const hist = ensureEmpHistory(emp);
+  const eff = parseDate(validFrom) || ((S.pcr?.currentPeriod || S.cfg.ym) + '-01');
+  const nowIso = new Date().toISOString();
+
+  // Check if pay-relevant fields actually changed compared to slice active on eff
+  const prevAtEff = getEmpAsOf(emp.id, eff.slice(0, 7));
+  const changed = !prevAtEff ||
+    +prevAtEff.basic !== +emp.basic || +prevAtEff.hra !== +emp.hra ||
+    +prevAtEff.special !== +emp.special || +prevAtEff.otherAllow !== +emp.otherAllow ||
+    +prevAtEff.lop !== +emp.lop || prevAtEff.state !== emp.state ||
+    prevAtEff.status !== emp.status || !!prevAtEff.pfHigher !== !!emp.pfHigher ||
+    prevAtEff.plant !== emp.plant || prevAtEff.costCenter !== emp.costCenter;
+
+  // Delimit overlapping prior slice & insert new effective-dated slice
+  const nextHist = [];
+  for (const sl of hist) {
+    if (sl.validFrom === eff) continue; // replace same-day slice
+    if (sl.validFrom < eff && sl.validTo >= eff) {
+      nextHist.push({ ...sl, validTo: prevDayIso(eff) });
+    } else if (sl.validFrom > eff) {
+      // Keep future slices intact, or supersede if open-ended
+      if (sl.validTo === '9999-12-31' && !checkRetroTrigger) continue;
+      nextHist.push(sl);
+    } else {
+      nextHist.push(sl);
+    }
+  }
+  nextHist.push({
+    sliceId: `s_${emp.id}_${Date.now().toString(36)}`,
+    validFrom: eff,
+    validTo: '9999-12-31',
+    recordedAt: nowIso,
+    reason,
+    data: { ...emp }
+  });
+  nextHist.sort((a, b) => a.validFrom.localeCompare(b.validFrom));
+  // Ensure contiguous non-overlapping validTo boundaries
+  for (let i = 0; i < nextHist.length - 1; i++) {
+    if (nextHist[i].validTo >= nextHist[i + 1].validFrom) {
+      nextHist[i].validTo = prevDayIso(nextHist[i + 1].validFrom);
+    }
+  }
+  S.empHistory[emp.id] = nextHist;
+
+  const effYm = eff.slice(0, 7);
+  const ps = ensurePayrollStatus(emp.id);
+  if (checkRetroTrigger && changed && ps.accountedTo && effYm <= ps.accountedTo) {
+    ps.earliestMdChange = minYmStr(ps.earliestMdChange, effYm);
+    ps.lastTriggerReason = `${reason} eff. ${eff} (Basic ${prevAtEff?.basic ?? '-'} -> ${emp.basic})`;
+    return { triggered: true, retroYm: ps.earliestMdChange };
+  }
+  return { triggered: false, retroYm: '' };
+}
+
+function triggerTimeRetroIfAccounted(empId, ym, reason) {
+  const ps = ensurePayrollStatus(empId);
+  const hasSaved = !!S.runs?.[ym]?.rows?.some(r => r.id == empId && !r.err);
+  if ((ps.accountedTo && ym <= ps.accountedTo) || hasSaved) {
+    ps.earliestTimeChange = minYmStr(ps.earliestTimeChange, ym);
+    ps.lastTriggerReason = reason || `Time change for ${ym}`;
+    return true;
+  }
+  return false;
+}
+
+function getEmpAsOf(empId, ym) {
+  const cur = S.emps.find(x => x.id == empId);
+  const hist = S.empHistory?.[empId];
+  if (!hist || !hist.length) return cur || null;
+  const [y, m] = ym.split('-').map(Number);
+  const wd = new Date(y, m, 0).getDate();
+  const pEnd = `${y}-${String(m).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
+  const pStart = `${y}-${String(m).padStart(2, '0')}-01`;
+  // Pick latest slice whose validFrom <= pEnd and validTo >= pStart
+  const matches = hist.filter(sl => sl.validFrom <= pEnd && sl.validTo >= pStart);
+  if (matches.length) return { ...(cur || {}), ...matches[matches.length - 1].data };
+  // Fallback to latest slice before pEnd, else earliest slice
+  const before = hist.filter(sl => sl.validFrom <= pEnd);
+  if (before.length) return { ...(cur || {}), ...before[before.length - 1].data };
+  return { ...(cur || {}), ...hist[0].data };
+}
+
+// Find original settled slice (for /551) and latest previously settled slice (for /553) for (empId, forPeriod) strictly before `beforeInPeriod`
+function getSettledHistoryForPeriod(empId, forPeriod, beforeInPeriod) {
+  const found = [];
+  const inPeriods = Object.keys(S.ledger || {}).filter(ip => ip < beforeInPeriod).sort();
+  for (const ip of inPeriods) {
+    const slices = S.ledger[ip]?.slices || [];
+    for (const sl of slices) {
+      if (sl.empId == empId && sl.forPeriod === forPeriod) found.push(sl);
+    }
+  }
+  // Backward compatibility: fall back to S.runs[forPeriod] if no v7 ledger slice exists for that period
+  if (!found.length && forPeriod < beforeInPeriod && S.runs?.[forPeriod]) {
+    const sr = S.runs[forPeriod].rows.find(r => r.id == empId && !r.err);
+    if (sr) {
+      const baseV = sr.baseV || sr.v;
+      found.push({
+        empId, forPeriod, inPeriod: forPeriod, seqNo: 1, isRetro: false,
+        wd: sr.wd, pd: sr.pd, v: { ...baseV }, meta: sr.meta || {}
+      });
+    }
+  }
+  if (!found.length) return { original: null, latest: null, count: 0 };
+  return { original: found[0], latest: found[found.length - 1], count: found.length };
+}
+
+// Core SAP-grade + India-statutory retroactive calculation for one employee in `inPeriod`
+function calcEmployeeWithRetro(e, inPeriod, st, opts = {}) {
+  const pcr = S.pcr || DEFAULT_PCR();
+  const ps = ensurePayrollStatus(e.id);
+  const triggerYm = minYmStr(minYmStr(ps.earliestMdChange, ps.earliestTimeChange), opts.forceRetroFrom || '');
+  const floorYm = maxYmStr(pcr.earliestRetroPeriod || '', e.doj ? e.doj.slice(0, 7) : '');
+  const retroStart = triggerYm ? maxYmStr(triggerYm, floorYm) : '';
+
+  const retroSlices = [];
+  const arr = {
+    BASIC_ARR: 0, HRA_ARR: 0, SPL_ARR: 0, OTHER_ARR: 0, OT_ARR: 0, SHIFT_ARR: 0, GROSS_ARR: 0,
+    PF_EE_ARR: 0, PF_ER_ARR: 0, ESI_EE_ARR: 0, ESI_ER_ARR: 0, PT_ARR: 0, NET_ARR: 0
+  };
+  const flags = new Set();
+
+  if (retroStart && retroStart < inPeriod && !ps.retroLocked) {
+    let fp = retroStart;
+    let guard = 0;
+    while (fp < inPeriod && guard++ < 36) {
+      const settled = getSettledHistoryForPeriod(e.id, fp, inPeriod);
+      if (settled.latest) {
+        const empAsOf = getEmpAsOf(e.id, fp) || e;
+        const newCalc = calc(empAsOf, fp, S.rules, st);
+        const nv = { ...newCalc.v };
+        const pv = settled.latest.v;
+        const ov = settled.original.v;
+
+        // India ESIC Contribution-Period Lock: if covered in prior settled run for this For-Period, stay covered even if retro hike pushes Gross > 21,000
+        if ((pv.ESI_EE || 0) > 0 && (nv.ESI_EE || 0) === 0 && nv.GROSS > ST().esi.thr) {
+          nv.ESI_EE = Math.ceil(ST().esi.ee * nv.GROSS - 1e-9);
+          nv.ESI_ER = Math.ceil(ST().esi.er * nv.GROSS - 1e-9);
+          nv.NET = r2(nv.GROSS - nv.PF_EE - nv.ESI_EE - nv.PT - nv.TDS);
+          flags.add('ESI Contribution-Period Lock');
+        }
+
+        // Component deltas vs immediately preceding run (/553 incremental — prevents multi-retro double-pay!)
+        const dBasic = r2((nv.BASIC || 0) - (pv.BASIC || 0));
+        const dHra = r2((nv.HRA || 0) - (pv.HRA || 0));
+        const dSpl = r2((nv.SPL || 0) - (pv.SPL || 0));
+        const dOth = r2((nv.OTHER_ALLOW || 0) - (pv.OTHER_ALLOW || 0));
+        const dOt = r2((nv.OT_PAY || 0) - (pv.OT_PAY || 0));
+        const dSh = r2((nv.SHIFT_ALLOW || 0) - (pv.SHIFT_ALLOW || 0));
+        const dGross = r2((nv.GROSS || 0) - (pv.GROSS || 0));
+        const dPfEe = r2((nv.PF_EE || 0) - (pv.PF_EE || 0));
+        const dPfEr = r2((nv.PF_ER || 0) - (pv.PF_ER || 0));
+        const dEsiEe = r2((nv.ESI_EE || 0) - (pv.ESI_EE || 0));
+        const dEsiEr = r2((nv.ESI_ER || 0) - (pv.ESI_ER || 0));
+        const dPt = r2((nv.PT || 0) - (pv.PT || 0));
+        // TDS is NEVER restated in past closed period; taxed on receipt in inPeriod
+        const dNet553 = r2(dGross - dPfEe - dEsiEe - dPt);
+
+        // /551 cumulative difference vs original run (audit parity with SAP)
+        const origNetDiff551 = r2(((nv.GROSS || 0) - (ov.GROSS || 0)) - ((nv.PF_EE || 0) - (ov.PF_EE || 0)) - ((nv.ESI_EE || 0) - (ov.ESI_EE || 0)) - ((nv.PT || 0) - (ov.PT || 0)));
+
+        const hasDelta = [dBasic, dHra, dSpl, dOth, dOt, dSh, dGross, dPfEe, dPfEr, dEsiEe, dPt, dNet553].some(x => Math.abs(x) > 0.005);
+        if (hasDelta) {
+          if (fyStartOf(fp) < fyStartOf(inPeriod) && dGross > 0) {
+            flags.add('Sec 89(1) / Form 10E Relief (Cross-FY Arrears)');
+          }
+          const deltaVsPrev = {
+            BASIC: dBasic, HRA: dHra, SPL: dSpl, OTHER_ALLOW: dOth, OT_PAY: dOt, SHIFT_ALLOW: dSh, GROSS: dGross,
+            PF_EE: dPfEe, PF_ER: dPfEr, ESI_EE: dEsiEe, ESI_ER: dEsiEr, PT: dPt,
+            DIFF_553: dNet553, DIFF_551: origNetDiff551
+          };
+          retroSlices.push({
+            empId: e.id, name: e.name, forPeriod: fp, inPeriod, seqNo: settled.count + 1, isRetro: true,
+            wd: newCalc.wd, pd: newCalc.pd, v: nv, origV: ov, prevV: pv,
+            deltaVsPrev, meta: newCalc.meta,
+            triggerReason: ps.lastTriggerReason || (opts.forceRetroFrom ? `Forced Retro (${opts.forceRetroFrom})` : 'Master/Time Change'),
+            flags: [...flags]
+          });
+          arr.BASIC_ARR = r2(arr.BASIC_ARR + dBasic);
+          arr.HRA_ARR = r2(arr.HRA_ARR + dHra);
+          arr.SPL_ARR = r2(arr.SPL_ARR + dSpl);
+          arr.OTHER_ARR = r2(arr.OTHER_ARR + dOth);
+          arr.OT_ARR = r2(arr.OT_ARR + dOt);
+          arr.SHIFT_ARR = r2(arr.SHIFT_ARR + dSh);
+          arr.GROSS_ARR = r2(arr.GROSS_ARR + dGross);
+          arr.PF_EE_ARR = r2(arr.PF_EE_ARR + dPfEe);
+          arr.PF_ER_ARR = r2(arr.PF_ER_ARR + dPfEr);
+          arr.ESI_EE_ARR = r2(arr.ESI_EE_ARR + dEsiEe);
+          arr.ESI_ER_ARR = r2(arr.ESI_ER_ARR + dEsiEr);
+          arr.PT_ARR = r2(arr.PT_ARR + dPt);
+          arr.NET_ARR = r2(arr.NET_ARR + dNet553);
+        }
+      }
+      fp = nextYm(fp);
+    }
+  }
+
+  // Current In-Period pure base calculation
+  const curEmp = getEmpAsOf(e.id, inPeriod) || e;
+  const cur = calc(curEmp, inPeriod, S.rules, st);
+  const baseV = { ...cur.v };
+
+  // Incremental TDS on positive gross arrears in In-Period
+  let tdsArr = 0;
+  if (arr.GROSS_ARR > 0) {
+    const annBase = cur.v.GROSS * 12;
+    tdsArr = Math.max(0, r2(calcAnnualTaxTotal(annBase + arr.GROSS_ARR) - calcAnnualTaxTotal(annBase)));
+  }
+
+  // Negative Retro & Overpayment Recovery Engine (/561 Claim Ledger)
+  const priorClaim = r2((opts.claimsOverride ? opts.claimsOverride[e.id] : S.claims?.[e.id]) || 0);
+  const negArrears = arr.NET_ARR < 0 ? Math.abs(arr.NET_ARR) : 0;
+  const posArrears = arr.NET_ARR > 0 ? arr.NET_ARR : 0;
+  const totalRecoveryDue = r2(priorClaim + negArrears);
+  const maxRecPct = Math.min(100, Math.max(10, +pcr.maxRecoveryPct || 50)) / 100;
+  let claimRecovered = 0, newClaimBal = 0, finalNet = 0;
+
+  if (totalRecoveryDue > 0) {
+    const availBeforeClaim = r2(cur.v.NET + posArrears - tdsArr);
+    const statCap = r2(cur.v.GROSS * maxRecPct);
+    const maxRecoverable = Math.max(0, Math.min(availBeforeClaim, statCap));
+    claimRecovered = r2(Math.min(totalRecoveryDue, maxRecoverable));
+    newClaimBal = r2(totalRecoveryDue - claimRecovered);
+    finalNet = r2(availBeforeClaim - claimRecovered);
+    if (newClaimBal > 0) flags.add(`Negative Retro Capped at ${Math.round(maxRecPct * 100)}% (/561 Claim Rs. ${fmtINR(newClaimBal)})`);
+  } else {
+    finalNet = r2(cur.v.NET + posArrears - tdsArr);
+  }
+
+  // Settled In-Period values (Cash / Statutory Filing View)
+  const settledV = {
+    ...cur.v,
+    ...arr,
+    TDS_ARR: tdsArr,
+    RETRO_552: arr.NET_ARR,
+    CLAIM_561_PRIOR: priorClaim,
+    CLAIM_561_REC: claimRecovered,
+    CLAIM_561_BAL: newClaimBal,
+    GROSS: r2(cur.v.GROSS + arr.GROSS_ARR),
+    PF_EE: r2(cur.v.PF_EE + arr.PF_EE_ARR),
+    PF_ER: r2(cur.v.PF_ER + arr.PF_ER_ARR),
+    ESI_EE: r2(cur.v.ESI_EE + arr.ESI_EE_ARR),
+    ESI_ER: r2(cur.v.ESI_ER + arr.ESI_ER_ARR),
+    PT: r2(cur.v.PT + arr.PT_ARR),
+    TDS: r2(cur.v.TDS + tdsArr),
+    NET: finalNet
+  };
+
+  // Append retro trace steps so audit trace explains every rupee
+  const tr = [...cur.tr];
+  if (retroSlices.length) {
+    for (const rs of retroSlices) {
+      tr.push({
+        c: `RETRO(${rs.forPeriod})`,
+        f: `For-Period ${rs.forPeriod} (Seq #${rs.seqNo}) recalculated -> /553 delta = ${rs.deltaVsPrev.DIFF_553}, /551 vs orig = ${rs.deltaVsPrev.DIFF_551}`,
+        in: { grossDelta: rs.deltaVsPrev.GROSS, pfDelta: rs.deltaVsPrev.PF_EE, esiDelta: rs.deltaVsPrev.ESI_EE, ptDelta: rs.deltaVsPrev.PT },
+        v: rs.deltaVsPrev.DIFF_553
+      });
+    }
+    tr.push({ c: '/552 NET_ARR', f: 'Sum of /553 deltas brought into ' + inPeriod, in: { months: retroSlices.length, grossArr: arr.GROSS_ARR }, v: arr.NET_ARR });
+    if (tdsArr > 0) tr.push({ c: 'TDS_ARR', f: 'Incremental In-Period TDS on Gross Arrears (prior periods not restated)', in: { grossArr: arr.GROSS_ARR }, v: tdsArr });
+  }
+  if (totalRecoveryDue > 0) {
+    tr.push({ c: '/561 CLAIM', f: `Overpayment/negative retro recovery capped at ${Math.round(maxRecPct * 100)}% of Gross`, in: { priorClaim, negArrears, recovered: claimRecovered, carryForward: newClaimBal }, v: newClaimBal });
+  }
+  if (retroSlices.length || totalRecoveryDue > 0) {
+    tr.push({ c: 'FINAL_NET (/560)', f: 'Current NET + Arrears (/552) - TDS_ARR - Claim Recovery', in: { curNet: cur.v.NET, netArr: arr.NET_ARR, tdsArr, claimRecovered }, v: finalNet });
+  }
+
+  const currentLedgerSlice = {
+    empId: e.id, name: e.name, forPeriod: inPeriod, inPeriod, seqNo: 1, isRetro: false,
+    wd: cur.wd, pd: cur.pd, v: baseV, settledV, arrearsBroughtIn: arr,
+    tdsArr, claimRecovered, newClaimBal, meta: cur.meta
+  };
+
+  return {
+    id: e.id, name: e.name, wd: cur.wd, pd: cur.pd, tr,
+    meta: { ...cur.meta, retroCount: retroSlices.length, retroFlags: [...flags] },
+    v: settledV,
+    baseV,
+    retroSlices,
+    arrears: { ...arr, TDS_ARR: tdsArr, CLAIM_561_PRIOR: priorClaim, CLAIM_561_REC: claimRecovered, CLAIM_561_BAL: newClaimBal },
+    flags: [...flags],
+    ledgerSlices: [...retroSlices, currentLedgerSlice],
+    newClaimBal
+  };
+}
+
+function scanRetroRadar() {
+  const ym = resolveRunPeriods()[0] || S.pcr?.currentPeriod || S.cfg.ym;
+  const st = $('#rst')?.value || S.cfg.st;
+  const forceFrom = ($('#r_forceretro')?.value || RUN_UI.forceRetroFrom || '').trim();
+  const activeEmps = S.emps.filter(e => e.status === 'Active');
+  const hits = [];
+  for (const e of activeEmps) {
+    const ps = ensurePayrollStatus(e.id);
+    const hasTrig = !!(ps.earliestMdChange || ps.earliestTimeChange || forceFrom || (S.claims?.[e.id] > 0));
+    if (!hasTrig) continue;
+    const res = calcEmployeeWithRetro(e, ym, st, { forceRetroFrom: forceFrom, dryRun: true });
+    if (res.retroSlices.length || res.arrears.CLAIM_561_PRIOR > 0 || res.arrears.CLAIM_561_BAL > 0) {
+      hits.push({
+        id: e.id, name: e.name,
+        retroFrom: res.retroSlices[0]?.forPeriod || '-',
+        months: res.retroSlices.map(s => s.forPeriod).join(', ') || 'Claim Only',
+        reason: ps.lastTriggerReason || (forceFrom ? 'Forced Rule Retro' : 'Pending Claim'),
+        grossArr: res.arrears.GROSS_ARR,
+        statArr: r2(res.arrears.PF_EE_ARR + res.arrears.ESI_EE_ARR + res.arrears.PT_ARR),
+        tdsArr: res.arrears.TDS_ARR,
+        net552: res.arrears.NET_ARR,
+        claimRec: res.arrears.CLAIM_561_REC,
+        claimBal: res.arrears.CLAIM_561_BAL,
+        flags: res.flags.join('; ')
+      });
+    }
+  }
+  RETRO_PREVIEW = { ym, forceFrom, hits };
+  go('r');
+}
+
+function checkPcrMasterLock(targetYm = null) {
+  const pcr = S.pcr || DEFAULT_PCR();
+  if (!pcr.enforceLock) return { locked: false, msg: '' };
+  const meta = PCR_STATUS_META[pcr.status] || PCR_STATUS_META.RELEASED_FOR_PAYROLL;
+  if (!meta.locksMaster) return { locked: false, msg: '' };
+  if (targetYm && targetYm > pcr.currentPeriod) return { locked: false, msg: '' };
+  return {
+    locked: true,
+    msg: `Payroll Area ${pcr.payrollArea} (${pcr.currentPeriod}) is "${meta.label}". Switch Control Record to "Released for Correction" in the Run tab to edit.`
+  };
+}
+
+function renderPcrLockBanner(contextName, targetYm = null) {
+  const lk = checkPcrMasterLock(targetYm);
+  if (!lk.locked) return '';
+  return `<div class="lock-banner no-print">
+    <b>Payroll Control Record Lock Active (${E(contextName)}):</b> ${E(lk.msg)}
+    <div style="margin-top:6px"><button class="sm s" onclick="go('r')">Open Payroll Control Record</button></div>
+  </div>`;
+}
+
+function setPcrStatus(newStatus) {
+  const pcr = S.pcr;
+  if (newStatus === 'EXITED') {
+    const saved = S.runs?.[pcr.currentPeriod];
+    if (!saved || !saved.rows?.length) {
+      return alert(`Cannot Exit Payroll for ${pcr.currentPeriod}: run and save payroll for ${pcr.currentPeriod} first.`);
+    }
+    if (!confirm(`Finalize & Exit Payroll for ${pcr.currentPeriod}? This seals the saved payroll results for ${pcr.currentPeriod}, advances the Control Record to ${nextYm(pcr.currentPeriod)}, and unlocks Master Data.`)) return;
+    saved.finalized = true;
+    saved.finalizedAt = new Date().toISOString();
+    saved.pcrArea = pcr.payrollArea;
+    if (S.ledger?.[pcr.currentPeriod]) S.ledger[pcr.currentPeriod].finalized = true;
+    pcr.history.unshift({ at: new Date().toISOString(), period: pcr.currentPeriod, from: pcr.status, to: 'EXITED', note: `Finalized ${saved.rows.length} employees; advanced to ${nextYm(pcr.currentPeriod)}` });
+    pcr.currentPeriod = nextYm(pcr.currentPeriod);
+    pcr.status = 'EXITED';
+    RUN_UI.ym = pcr.currentPeriod;
+    S.cfg.ym = pcr.currentPeriod;
+  } else {
+    if (newStatus === 'RELEASED_FOR_PAYROLL' && S.runs?.[pcr.currentPeriod]?.finalized) {
+      if (!confirm(`Period ${pcr.currentPeriod} was already finalized. Re-release it for payroll correction/retro?`)) return;
+      S.runs[pcr.currentPeriod].finalized = false;
+      if (S.ledger?.[pcr.currentPeriod]) S.ledger[pcr.currentPeriod].finalized = false;
+    }
+    pcr.history.unshift({ at: new Date().toISOString(), period: pcr.currentPeriod, from: pcr.status, to: newStatus, note: '' });
+    pcr.status = newStatus;
+  }
+  pcr.history = pcr.history.slice(0, 40);
+  pcr.updatedAt = new Date().toISOString();
   save(); go('r');
 }
 
-function tbl(R) {
-  const sum = R.rows.reduce((a, r) => a + (r.v.NET || 0), 0);
-  return `<div class="c t"><table><tr><th>ID<th>Name<th class=r>Gross<th class=r>PF<th class=r>ESI<th class=r>PT<th class=r>TDS<th class=r>Net</tr>
-    ${R.rows.map((r, i) => `<tr onclick="trc(${i})"><td>${E(r.id)}<td>${E(r.name)}${r.err ? `<td colspan=6 class=bad>error` : `<td class=r>${r.v.GROSS}<td class=r>${r.v.PF_EE}<td class=r>${r.v.ESI_EE}<td class=r>${r.v.PT}<td class=r>${r.v.TDS}<td class=r>${r.v.NET}`}</tr>`).join('')}
-    <tr><th colspan=7>Total net<th class=r>${r2(sum)}</tr></table>
-    <div class=mu>Tap an employee to see the calculation trace.</div>
-    <button class=s onclick="expRun()">Export results (CSV)</button></div>`;
+function updatePcrConfig() {
+  const pcr = S.pcr;
+  pcr.payrollArea = ($('#pcr_area')?.value || 'IN01').trim().toUpperCase();
+  pcr.currentPeriod = $('#pcr_period')?.value || pcr.currentPeriod;
+  pcr.earliestRetroPeriod = $('#pcr_retro')?.value || pcr.earliestRetroPeriod;
+  pcr.maxRecoveryPct = Math.min(100, Math.max(10, parseFloat($('#pcr_recpct')?.value) || 50));
+  pcr.enforceLock = !!$('#pcr_lock')?.checked;
+  pcr.updatedAt = new Date().toISOString();
+  RUN_UI.ym = pcr.currentPeriod;
+  save(); go('r');
 }
 
-function trc(i) {
-  const r = S.run.rows[i];
-  H($('#tr'), `<div class=c><h2>${E(r.id)} ${E(r.name)}</h2>
-    ${r.err ? `<div class=bad>${E(r.err)}</div>` : `<div class=mu>${r.pd} of ${r.wd} days paid</div><pre>${r.tr.map(x => `${x.c} = ${x.v}\n  ${x.f}\n  using ${E(JSON.stringify(x.in))}`).join('\n')}</pre>`}</div>`);
+function toggleCustomRunMonth(ym, on) {
+  const set = new Set(RUN_UI.customPeriods || []);
+  on ? set.add(ym) : set.delete(ym);
+  RUN_UI.customPeriods = [...set].sort();
+  go('r');
+}
+
+function resolveRunPeriods() {
+  if (RUN_UI.mode === 'single') return [$('#ym')?.value || RUN_UI.ym || S.pcr.currentPeriod];
+  const fyStart = parseInt((RUN_UI.fy || '2026-27').split('-')[0], 10);
+  const allFy = [
+    `${fyStart}-04`, `${fyStart}-05`, `${fyStart}-06`,
+    `${fyStart}-07`, `${fyStart}-08`, `${fyStart}-09`,
+    `${fyStart}-10`, `${fyStart}-11`, `${fyStart}-12`,
+    `${fyStart + 1}-01`, `${fyStart + 1}-02`, `${fyStart + 1}-03`
+  ];
+  if (RUN_UI.mode === 'fy') return allFy;
+  if (RUN_UI.mode === 'quarter') {
+    const qIdx = { Q1: 0, Q2: 3, Q3: 6, Q4: 9 }[RUN_UI.quarter] ?? 6;
+    return allFy.slice(qIdx, qIdx + 3);
+  }
+  if (RUN_UI.mode === 'custom') {
+    return [...(RUN_UI.customPeriods || [])].sort();
+  }
+  const a = $('#r_from')?.value || RUN_UI.fromYm;
+  const b = $('#r_to')?.value || RUN_UI.toYm;
+  const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number);
+  const list = [];
+  let y = y1, m = m1, g = 0;
+  while ((y < y2 || (y === y2 && m <= m2)) && g++ < 36) {
+    list.push(`${y}-${String(m).padStart(2, '0')}`);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return list;
+}
+
+function executePayrollRun(isLive) {
+  const st = $('#rst')?.value || S.cfg.st;
+  const periods = resolveRunPeriods().sort();
+  if (!periods.length) return alert('Select at least one valid payroll period.');
+  const pcr = S.pcr || DEFAULT_PCR();
+  const skipFinalized = $('#r_skipfin')?.checked ?? true;
+  const forceRetroFrom = ($('#r_forceretro')?.value || RUN_UI.forceRetroFrom || '').trim();
+  const activeEmps = S.emps.filter(e => e.status === 'Active');
+  if (!activeEmps.length) return alert('No active employees in Master Data. Add or migrate employees first.');
+
+  if (isLive) {
+    if (pcr.enforceLock && pcr.status !== 'RELEASED_FOR_PAYROLL') {
+      if (pcr.status === 'EXITED' || pcr.status === 'RELEASED_FOR_CORRECTION') {
+        if (!confirm(`Payroll Control Record (${pcr.currentPeriod}) is "${PCR_STATUS_META[pcr.status]?.label}".\n\nRelease for Payroll now (locks Master & current-period Time) and execute Live Payroll?`)) return;
+        pcr.history.unshift({ at: new Date().toISOString(), period: pcr.currentPeriod, from: pcr.status, to: 'RELEASED_FOR_PAYROLL', note: 'Auto-released on Live Run' });
+        pcr.status = 'RELEASED_FOR_PAYROLL';
+        pcr.updatedAt = new Date().toISOString();
+      } else {
+        return alert(`Live payroll run blocked by Payroll Control Record (current status: "${PCR_STATUS_META[pcr.status]?.label}"). Switch Control Record to "Released for Payroll" or run a Simulation.`);
+      }
+    }
+    const retroViolation = periods.find(ym => pcr.earliestRetroPeriod && ym < pcr.earliestRetroPeriod);
+    if (retroViolation) {
+      return alert(`Period ${retroViolation} is earlier than Earliest Retroactive Period (${pcr.earliestRetroPeriod}) in the Payroll Control Record.`);
+    }
+  }
+
+  const rulesHash = hash(JSON.stringify(S.rules));
+  const summaryLog = [];
+  let lastRunObj = null;
+  const simClaims = !isLive ? { ...(S.claims || {}) } : null;
+
+  for (const ym of periods) {
+    if (isLive && S.runs?.[ym]?.finalized) {
+      if (skipFinalized) {
+        summaryLog.push(`${ym}: skipped (Finalized)`);
+        continue;
+      } else {
+        return alert(`Period ${ym} is Finalized/Exited. Keep overwrite protection checked or re-open via Control Record.`);
+      }
+    }
+    const [yy, mm] = ym.split('-').map(Number);
+    const wd = new Date(yy, mm, 0).getDate();
+    const pEnd = `${yy}-${String(mm).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
+    const rows = [];
+    const ledgerSlices = [];
+    let timeHits = 0, retroEmpCnt = 0, totArr552 = 0;
+
+    for (const e of activeEmps) {
+      if (periods.length > 1 && e.doj && e.doj > pEnd) continue;
+      if (S.timeData?.[ym]?.[e.id]) timeHits++;
+      try {
+        const r = calcEmployeeWithRetro(e, ym, st, {
+          forceRetroFrom,
+          dryRun: !isLive,
+          claimsOverride: simClaims
+        });
+        rows.push({
+          id: r.id, name: r.name, wd: r.wd, pd: r.pd, tr: r.tr,
+          meta: r.meta, v: r.v, baseV: r.baseV,
+          retroSlices: r.retroSlices, arrears: r.arrears, flags: r.flags
+        });
+        ledgerSlices.push(...r.ledgerSlices);
+        if (r.retroSlices.length) {
+          retroEmpCnt++;
+          totArr552 = r2(totArr552 + (r.arrears.NET_ARR || 0));
+        }
+        if (isLive) {
+          const ps = ensurePayrollStatus(e.id);
+          ps.accountedTo = maxYmStr(ps.accountedTo, ym);
+          if (ps.earliestMdChange && ps.earliestMdChange < ym) ps.earliestMdChange = '';
+          if (ps.earliestTimeChange && ps.earliestTimeChange < ym) ps.earliestTimeChange = '';
+          if (!ps.earliestMdChange && !ps.earliestTimeChange) ps.lastTriggerReason = '';
+          if (!S.claims) S.claims = {};
+          if (r.newClaimBal > 0) S.claims[e.id] = r.newClaimBal;
+          else delete S.claims[e.id];
+        } else if (simClaims) {
+          simClaims[e.id] = r.newClaimBal;
+        }
+      } catch (x) {
+        rows.push({ id: e.id, name: e.name, err: String(x), v: {}, tr: [] });
+      }
+    }
+
+    const totGross = r2(rows.reduce((a, r) => a + (r.v.GROSS || 0), 0));
+    const totNet = r2(rows.reduce((a, r) => a + (r.v.NET || 0), 0));
+    const runObj = {
+      runId: `${ym}-${rulesHash}-${Date.now().toString(36)}`,
+      ym, st, rv: S.rules.version, h: rulesHash,
+      at: Date.now(), mode: isLive ? 'LIVE' : 'SIMULATION',
+      pcrArea: pcr.payrollArea, finalized: false,
+      timeInputsCount: timeHits,
+      retroEmpCount: retroEmpCnt,
+      retroNet552Total: totArr552,
+      totals: { count: rows.length, gross: totGross, net: totNet },
+      rows
+    };
+
+    if (isLive) {
+      if (!S.runs) S.runs = {};
+      if (!S.ledger) S.ledger = {};
+      S.runs[ym] = runObj;
+      S.ledger[ym] = { inPeriod: ym, finalized: false, rulesVersion: S.rules.version, rulesHash, savedAt: new Date().toISOString(), slices: ledgerSlices };
+      S.run = runObj;
+      RUN_UI.viewYm = ym;
+      S.cfg = { ym, st };
+    }
+    lastRunObj = runObj;
+    summaryLog.push(`${ym}: ${rows.length} emp, Net Rs. ${fmtINR(totNet)}${retroEmpCnt ? ` (Retro: ${retroEmpCnt} emp, /552 Rs. ${fmtINR(totArr552)})` : ''}`);
+  }
+
+  if (!isLive) {
+    SIM_RUN = lastRunObj;
+  } else {
+    SIM_RUN = null;
+    RETRO_PREVIEW = null;
+    RUN_UI.forceRetroFrom = '';
+    save();
+  }
+  go('r');
+  if (periods.length > 1 || !isLive || summaryLog.some(s => s.includes('Retro:'))) {
+    H($('#run_msg'), `<div class="c ${isLive ? 'ok' : 'wn'}"><b>${isLive ? 'Live Payroll Saved' : 'Simulation Preview Only (Not Saved)'}:</b> ${E(summaryLog.join(' | '))}</div>`);
+  }
+}
+
+function viewSavedRun(ym) {
+  if (!S.runs?.[ym]) return;
+  SIM_RUN = null;
+  S.run = S.runs[ym];
+  RUN_UI.viewYm = ym;
+  save(); go('r');
+}
+
+function openRunInReports(ym) {
+  RP.source = 'engine';
+  RP.scope = 'period';
+  RP.ym = ym;
+  RP.cat = 'std';
+  RP.reportId = 'std_register';
+  go('p');
+}
+
+function deleteSavedRun(ym) {
+  if (S.runs?.[ym]?.finalized) return alert(`Period ${ym} is Finalized/Exited and cannot be deleted.`);
+  if (!confirm(`Delete saved payroll run & ledger for ${ym}?`)) return;
+  delete S.runs[ym];
+  if (S.ledger) delete S.ledger[ym];
+  const remaining = Object.keys(S.runs).sort();
+  S.run = remaining.length ? S.runs[remaining[remaining.length - 1]] : null;
+  RUN_UI.viewYm = S.run?.ym || '';
+  save(); go('r');
+}
+
+function downloadPayslipPdfFromRun(ym, empId = 'ALL') {
+  const runObj = (SIM_RUN && SIM_RUN.ym === ym) ? SIM_RUN : (S.runs?.[ym] || S.run);
+  if (!runObj) return alert('No payroll run found for ' + ym);
+  const rows = runObj.rows.filter(r => !r.err && (empId === 'ALL' || r.id === empId));
+  if (!rows.length) return alert('No valid employee payroll rows found.');
+  const spec = buildPayslipSpecFromRun(runObj, rows);
+  const bytes = buildFormattedPdf(spec);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  a.download = empId === 'ALL' ? `Payslips-${ym}-All(${rows.length}).pdf` : `Payslip-${ym}-${empId}.pdf`;
+  a.click();
+}
+
+function buildPayslipSpecFromRun(runObj, rows) {
+  const enriched = rows.map(r => {
+    const master = S.emps.find(e => e.id == r.id) || {};
+    const emp = { ...master, ...(r.meta || {}), id: r.id, name: r.name };
+    const er = enrichPayrollRow(emp, r.v, runObj.ym, r.wd, r.pd, r2(r.wd - r.pd), runObj.finalized ? 'FINALIZED' : (runObj.mode || 'SAVED'));
+    er.retroSlices = r.retroSlices || [];
+    er.arrears = r.arrears || null;
+    er.flags = r.flags || [];
+    return er;
+  });
+  const statusTag = runObj.finalized ? 'FINALIZED / EXITED' : (runObj.mode === 'SIMULATION' ? 'SIMULATION PREVIEW' : 'SAVED RUN');
+  const docs = enriched.map(r => buildSinglePayslipDoc(r, runObj.ym, statusTag));
+  return {
+    company: S.company,
+    periodLabel: runObj.ym,
+    filterSummary: `Payroll Run ${runObj.ym} (${statusTag})`,
+    sourceTag: `Saved Run #${runObj.h || ''}`,
+    rulesVersion: `${runObj.rv || S.rules.version} (#${runObj.h || ''})`,
+    generatedAt: new Date().toLocaleString('en-IN'),
+    id: 'std_payslip',
+    mode: 'payslip_docs',
+    landscape: false,
+    title: `Employee Payslips (${runObj.ym})`,
+    subtitle: `${docs.length} Remuneration Statement(s) | ${statusTag}`,
+    docs
+  };
+}
+
+function renderRunTab() {
+  const pcr = S.pcr || (S.pcr = DEFAULT_PCR());
+  const pMeta = PCR_STATUS_META[pcr.status] || PCR_STATUS_META.RELEASED_FOR_PAYROLL;
+  if (!RUN_UI.ym) RUN_UI.ym = pcr.currentPeriod || S.cfg.ym;
+  const activeRun = SIM_RUN || (RUN_UI.viewYm && S.runs?.[RUN_UI.viewYm]) || S.run;
+  const savedPeriods = Object.keys(S.runs || {}).sort().reverse();
+  const barCls = pcr.status === 'CHECK_RESULTS' ? 'locked' : (pcr.status === 'RELEASED_FOR_CORRECTION' ? 'warn' : '');
+
+  const pendingRetroEmps = S.emps.filter(e => {
+    const ps = S.payrollStatus?.[e.id];
+    return e.status === 'Active' && (ps?.earliestMdChange || ps?.earliestTimeChange || (S.claims?.[e.id] > 0));
+  });
+  const fyStart = parseInt((RUN_UI.fy || '2026-27').split('-')[0], 10);
+  const fyMonths = [
+    `${fyStart}-04`, `${fyStart}-05`, `${fyStart}-06`, `${fyStart}-07`, `${fyStart}-08`, `${fyStart}-09`,
+    `${fyStart}-10`, `${fyStart}-11`, `${fyStart}-12`, `${fyStart+1}-01`, `${fyStart+1}-02`, `${fyStart+1}-03`
+  ];
+
+  return `<div class="pcr-bar ${barCls}">
+    <div class=row style="justify-content:space-between">
+      <div>
+        <h2 style="margin:0">Payroll Control Record (PA03) &mdash; Area ${E(pcr.payrollArea)}</h2>
+        <div class=mu>${E(pMeta.desc)}</div>
+      </div>
+      <div class=row>
+        <span class="pill ${pMeta.cls}">${E(pMeta.label)}</span>
+        <span class=pill>Active Period: ${E(pcr.currentPeriod)}</span>
+      </div>
+    </div>
+
+    <div class=g4 style="margin-top:8px">
+      <button class="sm ${pcr.status=='RELEASED_FOR_PAYROLL'?'':'s'}" onclick="setPcrStatus('RELEASED_FOR_PAYROLL')">1. Release for Payroll</button>
+      <button class="sm ${pcr.status=='RELEASED_FOR_CORRECTION'?'wn-btn':'s'}" onclick="setPcrStatus('RELEASED_FOR_CORRECTION')">2. Release Correction</button>
+      <button class="sm ${pcr.status=='CHECK_RESULTS'?'bad-btn':'s'}" onclick="setPcrStatus('CHECK_RESULTS')">3. Check Results</button>
+      <button class="sm ${pcr.status=='EXITED'?'':'s'}" onclick="setPcrStatus('EXITED')">4. Exit &amp; Finalize Period</button>
+    </div>
+
+    <details>
+      <summary>Control Record &amp; Retro Policy Settings (${pcr.history?.length || 0} transitions)</summary>
+      <div class=g4 style="margin-top:6px">
+        <div><label class=mu>Payroll Area<input id=pcr_area value="${E(pcr.payrollArea)}"></label></div>
+        <div><label class=mu>Current Control Period<input type=month id=pcr_period value="${E(pcr.currentPeriod)}"></label></div>
+        <div><label class=mu>Earliest Retro Period<input type=month id=pcr_retro value="${E(pcr.earliestRetroPeriod)}"></label></div>
+        <div><label class=mu>Max Recovery Cap (% Gross)<input id=pcr_recpct type=number min=10 max=100 value="${pcr.maxRecoveryPct ?? 50}"></label></div>
+      </div>
+      <label class=chk><input type=checkbox id=pcr_lock ${pcr.enforceLock ? 'checked' : ''}> Enforce Master &amp; Time Data Lock during Released / Check Results phases</label>
+      <button class=sm onclick="updatePcrConfig()">Save Control Record Settings</button>
+      ${pcr.history?.length ? `<div class=t style="margin-top:6px"><table><tr><th>Timestamp<th>Period<th>Transition<th>Notes</tr>${pcr.history.slice(0, 10).map(h => `<tr><td>${E(h.at.slice(0,19).replace('T',' '))}<td>${E(h.period)}<td>${E(h.from)} &rarr; <b>${E(h.to)}</b><td class=wrap>${E(h.note || '')}</tr>`).join('')}</table></div>` : ''}
+    </details>
+  </div>
+
+  <div class="radar ${pendingRetroEmps.length ? '' : 'clean'}">
+    <div class=row style="justify-content:space-between">
+      <div>
+        <h2 style="margin:0">Retroactive Accounting Radar (PA0003 &amp; /551–/553–/552–/561)</h2>
+        <div class=mu>${pendingRetroEmps.length ? `<b>${pendingRetroEmps.length} employee(s)</b> have backdated Master/Time changes or pending /561 claims queued for automatic retro recalculation.` : 'No pending backdated changes detected. Edit a past-effective salary in Master or import late Time data to trigger retro.'}</div>
+      </div>
+      <button class="sm ${pendingRetroEmps.length ? '' : 's'}" onclick="scanRetroRadar()">Scan &amp; Preview Retro Impact</button>
+    </div>
+    ${RETRO_PREVIEW ? `<div style="margin-top:8px">
+      <div class=mu><b>Retro Impact Preview for In-Period ${E(RETRO_PREVIEW.ym)}</b> (${RETRO_PREVIEW.hits.length} employee(s) with non-zero adjustments):</div>
+      ${RETRO_PREVIEW.hits.length ? `<div class=t style="margin-top:4px"><table>
+        <tr><th>ID<th>Name<th>For-Periods<th>Trigger Reason<th class=r>Gross Arr<th class=r>Stat Arr<th class=r>TDS Arr<th class=r>Net /552<th class=r>/561 Claim<th>Flags</tr>
+        ${RETRO_PREVIEW.hits.map(h => `<tr>
+          <td><b>${E(h.id)}</b><td>${E(h.name)}<td>${E(h.months)}<td class=wrap>${E(h.reason)}
+          <td class=r>${fmtINR(h.grossArr)}<td class=r>${fmtINR(h.statArr)}<td class=r>${fmtINR(h.tdsArr)}
+          <td class="r ${h.net552 < 0 ? 'bad' : 'ok'}"><b>${fmtINR(h.net552)}</b>
+          <td class=r>${h.claimBal > 0 ? fmtINR(h.claimBal) : (h.claimRec > 0 ? 'Rec ' + fmtINR(h.claimRec) : '-')}
+          <td class="wn wrap">${E(h.flags || '-')}
+        </tr>`).join('')}
+      </table></div>` : '<div class=ok style="margin-top:4px">Zero financial variance detected across triggered periods.</div>'}
+    </div>` : ''}
+  </div>
+
+  <div class=c>
+    <h2>Execute Payroll (Single Period or Multi-Period Batch)</h2>
+    <div class=tabs>
+      <button class="${RUN_UI.mode=='single'?'on':''}" onclick="RUN_UI.mode='single';go('r')">Single Period</button>
+      <button class="${RUN_UI.mode=='range'?'on':''}" onclick="RUN_UI.mode='range';go('r')">Month Range</button>
+      <button class="${RUN_UI.mode=='quarter'?'on':''}" onclick="RUN_UI.mode='quarter';go('r')">Quarter (3 Mo)</button>
+      <button class="${RUN_UI.mode=='fy'?'on':''}" onclick="RUN_UI.mode='fy';go('r')">Full FY (12 Mo)</button>
+      <button class="${RUN_UI.mode=='custom'?'on':''}" onclick="RUN_UI.mode='custom';go('r')">Custom Periods</button>
+    </div>
+
+    <div class=g3>
+      ${RUN_UI.mode === 'single' ? `<div><label class=mu>Payroll Period<input type=month id=ym value="${E(RUN_UI.ym)}" onchange="RUN_UI.ym=this.value"></label></div>` : ''}
+      ${RUN_UI.mode === 'range' ? `<div><label class=mu>From Period<input type=month id=r_from value="${E(RUN_UI.fromYm)}" onchange="RUN_UI.fromYm=this.value"></label></div><div><label class=mu>To Period<input type=month id=r_to value="${E(RUN_UI.toYm)}" onchange="RUN_UI.toYm=this.value"></label></div>` : ''}
+      ${RUN_UI.mode === 'quarter' ? `<div><label class=mu>Financial Year<select onchange="RUN_UI.fy=this.value">${['2025-26','2026-27','2027-28'].map(y => `<option ${RUN_UI.fy==y?'selected':''}>${y}</option>`).join('')}</select></label></div><div><label class=mu>Quarter<select onchange="RUN_UI.quarter=this.value">${['Q1','Q2','Q3','Q4'].map(q => `<option ${RUN_UI.quarter==q?'selected':''}>${q}</option>`).join('')}</select></label></div>` : ''}
+      ${RUN_UI.mode === 'fy' ? `<div><label class=mu>Financial Year (Apr–Mar)<select onchange="RUN_UI.fy=this.value">${['2025-26','2026-27','2027-28'].map(y => `<option ${RUN_UI.fy==y?'selected':''}>${y}</option>`).join('')}</select></label></div>` : ''}
+      ${RUN_UI.mode === 'custom' ? `<div><label class=mu>Financial Year Grid<select onchange="RUN_UI.fy=this.value;go('r')">${['2025-26','2026-27','2027-28'].map(y => `<option ${RUN_UI.fy==y?'selected':''}>${y}</option>`).join('')}</select></label></div>` : ''}
+      <div><label class=mu>Default State${stSel('rst')}</label></div>
+      <div><label class=mu>Force Retro From (Optional Statutory Retro)<input type=month id=r_forceretro value="${E(RUN_UI.forceRetroFrom)}" onchange="RUN_UI.forceRetroFrom=this.value"></label></div>
+    </div>
+
+    ${RUN_UI.mode === 'custom' ? `<div class=mu style="margin-top:4px">Pick any non-contiguous months (${(RUN_UI.customPeriods || []).length} selected):</div>
+      <div class=mgrid>${fyMonths.map(m => `<label class=chip><input type=checkbox ${(RUN_UI.customPeriods || []).includes(m) ? 'checked' : ''} onchange="toggleCustomRunMonth('${m}',this.checked)"> ${m}</label>`).join('')}</div>` : ''}
+
+    <label class=chk><input type=checkbox id=r_skipfin ${RUN_UI.skipFinalized ? 'checked' : ''} onchange="RUN_UI.skipFinalized=this.checked"> Skip already Finalized/Exited periods during multi-period runs (retroactive changes still flow into the active open period)</label>
+
+    <div class=g style="margin-top:6px">
+      <button onclick="executePayrollRun(true)">Run Live Payroll &amp; Save Results</button>
+      <button class=s onclick="executePayrollRun(false)">Run Simulation (Preview Only)</button>
+    </div>
+    <div id=run_msg style="margin-top:6px"></div>
+  </div>
+
+  ${savedPeriods.length ? `<div class=c>
+    <div class=row style="justify-content:space-between">
+      <h2 style="margin:0">Saved Payroll Runs Archive (${savedPeriods.length} period${savedPeriods.length>1?'s':''})</h2>
+      <span class=mu>Immutable For-Period / In-Period ledger used by Reports &amp; Payslips</span>
+    </div>
+    <div class=t style="margin-top:6px"><table>
+      <tr><th>In-Period<th>Status<th class=r>Emp<th class=r>Retro<th class=r>Arrears /552<th class=r>Total Gross<th class=r>Total Net<th>Actions</tr>
+      ${savedPeriods.map(ym => {
+        const sr = S.runs[ym];
+        const gr = sr.totals?.gross ?? r2(sr.rows.reduce((a, r) => a + (r.v.GROSS || 0), 0));
+        const nt = sr.totals?.net ?? r2(sr.rows.reduce((a, r) => a + (r.v.NET || 0), 0));
+        return `<tr ${activeRun && !SIM_RUN && activeRun.ym === ym ? 'class=tot-row' : ''}>
+          <td><b>${E(ym)}</b>
+          <td>${sr.finalized ? '<span class="pill ok">Finalized</span>' : '<span class=pill>Saved</span>'}
+          <td class=r>${sr.rows.length}
+          <td class=r>${sr.retroEmpCount || 0}
+          <td class=r>${sr.retroNet552Total ? fmtINR(sr.retroNet552Total) : '-'}
+          <td class=r>${fmtINR(gr)}
+          <td class=r>${fmtINR(nt)}
+          <td>
+            <button class="btn-xs s" onclick="viewSavedRun('${E(ym)}')">View</button>
+            <button class="btn-xs" onclick="downloadPayslipPdfFromRun('${E(ym)}','ALL')">Payslips PDF</button>
+            <button class="btn-xs s" onclick="openRunInReports('${E(ym)}')">Reports</button>
+            ${!sr.finalized ? `<button class="btn-xs s" onclick="deleteSavedRun('${E(ym)}')">Del</button>` : ''}
+          </td>
+        </tr>`;
+      }).join('')}
+    </table></div>
+  </div>` : ''}
+
+  ${activeRun ? tbl(activeRun) : ''}<div id=tr></div>`;
+}
+
+function tbl(R) {
+  const sumG = R.rows.reduce((a, r) => a + (r.v.GROSS || 0), 0);
+  const sumN = R.rows.reduce((a, r) => a + (r.v.NET || 0), 0);
+  const sumA = R.rows.reduce((a, r) => a + (r.v.RETRO_552 || 0), 0);
+  const isSim = R.mode === 'SIMULATION';
+  return `<div class="c t">
+    <div class=row style="justify-content:space-between;margin-bottom:6px">
+      <div>
+        <h2 style="margin:0">${isSim ? 'Simulation Preview' : 'Saved Payroll Results'} &mdash; In-Period ${E(R.ym)}</h2>
+        <div class=mu>Rules ${E(R.rv)} (#${R.h}) &middot; ${R.rows.length} employees${R.finalized ? ' &middot; FINALIZED' : ''}${R.retroEmpCount ? ` &middot; ${R.retroEmpCount} retro employee(s)` : ''}${R.timeInputsCount ? ` &middot; ${R.timeInputsCount} time iface` : ''}</div>
+      </div>
+      <div class=row>
+        <button class=sm onclick="downloadPayslipPdfFromRun('${E(R.ym)}','ALL')">All Payslips (Formatted PDF)</button>
+        <button class="sm s" onclick="expRun('${E(R.ym)}')">Export CSV</button>
+      </div>
+    </div>
+    <table><tr><th>ID<th>Name<th class=r>Paid<th class=r>OT+Shift<th class=r>Arrears /552<th class=r>Gross<th class=r>PF<th class=r>ESI<th class=r>PT<th class=r>TDS<th class=r>Net<th>Payslip</tr>
+    ${R.rows.map((r, i) => `<tr>
+      <td onclick="trc(${i},'${E(R.ym)}',${isSim})" style="cursor:pointer"><b>${E(r.id)}</b></td>
+      <td onclick="trc(${i},'${E(R.ym)}',${isSim})" style="cursor:pointer">${E(r.name)}${r.retroSlices?.length ? ` <span class="pill wn">R:${r.retroSlices.length}</span>` : ''}</td>
+      ${r.err ? `<td colspan=10 class=bad>error` : `
+        <td class=r>${r.pd}/${r.wd}
+        <td class=r>${r2((r.v.OT_PAY || 0) + (r.v.SHIFT_ALLOW || 0))}
+        <td class="r ${(r.v.RETRO_552 || 0) < 0 ? 'bad' : (r.v.RETRO_552 || 0) > 0 ? 'ok' : ''}">${r.v.RETRO_552 ? fmtINR(r.v.RETRO_552) : '-'}
+        <td class=r>${fmtINR(r.v.GROSS)}
+        <td class=r>${fmtINR(r.v.PF_EE)}
+        <td class=r>${fmtINR(r.v.ESI_EE)}
+        <td class=r>${fmtINR(r.v.PT)}
+        <td class=r>${fmtINR(r.v.TDS)}
+        <td class=r><b>${fmtINR(r.v.NET)}</b>
+        <td><button class="btn-xs s" onclick="downloadPayslipPdfFromRun('${E(R.ym)}','${E(r.id)}')">PDF</button>
+      `}</tr>`).join('')}
+    <tr class=tot-row><th colspan=4>TOTAL (${R.rows.length})<th class=r>${sumA ? fmtINR(r2(sumA)) : '-'}<th class=r>${fmtINR(r2(sumG))}<th colspan=4><th class=r>${fmtINR(r2(sumN))}<th></tr></table>
+    <div class=mu style="margin-top:4px">Tap an employee ID/Name to inspect the deterministic &amp; retro calculation trace, or click <b>PDF</b> for an individual formatted payslip.</div>
+  </div>`;
+}
+
+function trc(i, ym, isSim = false) {
+  const runObj = isSim ? SIM_RUN : (S.runs?.[ym] || S.run);
+  const r = runObj?.rows?.[i];
+  if (!r) return;
+  H($('#tr'), `<div class=c>
+    <div class=row style="justify-content:space-between">
+      <h2 style="margin:0">${E(r.id)} ${E(r.name)} (${E(runObj.ym)})</h2>
+      <button class=sm onclick="downloadPayslipPdfFromRun('${E(runObj.ym)}','${E(r.id)}')">Download Payslip PDF</button>
+    </div>
+    ${r.err ? `<div class=bad>${E(r.err)}</div>` : `<div class=mu>${r.pd} of ${r.wd} days paid${r.meta?.timeSource ? ' &middot; Time Interface: ' + E(r.meta.timeSource) : ''}${r.flags?.length ? ' &middot; Flags: ' + E(r.flags.join('; ')) : ''}</div><pre>${r.tr.map(x => `${x.c} = ${x.v}\n  ${x.f}\n  using ${E(JSON.stringify(x.in))}`).join('\n')}</pre>`}</div>`);
   $('#tr').scrollIntoView();
 }
 
-function expRun() {
-  const R = S.run, cs = Object.keys(R.rows.find(r => !r.err)?.v || {});
-  dl('payroll-' + R.ym + '.csv', out([['id', 'name', ...cs], ...R.rows.map(r => [r.id, r.name, ...cs.map(c => r.v[c] ?? '')])]), 'text/csv');
+function expRun(ym) {
+  const R = (SIM_RUN && SIM_RUN.ym === ym) ? SIM_RUN : (S.runs?.[ym] || S.run);
+  if (!R) return;
+  const cs = Object.keys(R.rows.find(r => !r.err)?.v || {});
+  dl('payroll-' + R.ym + '.csv', out([['id', 'name', 'wd', 'pd', ...cs], ...R.rows.map(r => [r.id, r.name, r.wd, r.pd, ...cs.map(c => r.v[c] ?? '')])]), 'text/csv');
 }
 
 // ============================================================================
@@ -2568,7 +4190,14 @@ const REPORT_FIELDS = [
   { k:'BASIC', l:'Basic', g:'Earnings', n:1 },
   { k:'HRA', l:'HRA', g:'Earnings', n:1 },
   { k:'SPL', l:'Special Allow', g:'Earnings', n:1 },
+  { k:'OT_HRS', l:'OT Hours', g:'Attendance', n:1 },
+  { k:'NIGHT_SHIFTS', l:'Night Shifts', g:'Attendance', n:1 },
   { k:'OTHER_ALLOW', l:'Other Allow', g:'Earnings', n:1 },
+  { k:'OT_PAY', l:'Overtime Pay', g:'Earnings', n:1 },
+  { k:'SHIFT_ALLOW', l:'Shift Allow', g:'Earnings', n:1 },
+  { k:'GROSS_ARR', l:'Gross Arrears', g:'Earnings', n:1 },
+  { k:'RETRO_552', l:'Net Arrears (/552)', g:'Summary', n:1 },
+  { k:'CLAIM_561_BAL', l:'Claim Bal (/561)', g:'Summary', n:1 },
   { k:'GROSS', l:'Gross Pay', g:'Earnings', n:1 },
   { k:'PF_WAGES', l:'PF Wages', g:'Statutory', n:1 },
   { k:'PF_EE', l:'PF EE', g:'Deductions', n:1 },
@@ -2661,7 +4290,13 @@ function enrichPayrollRow(emp, v, ym, wd, pd, lop, sourceLabel) {
   const hra = r2(v.HRA || 0);
   const spl = r2(v.SPL || 0);
   const oth = r2((v.OTHER_ALLOW ?? v.OTHER_EARN) || 0);
-  const g = r2(v.GROSS || (b + hra + spl + oth));
+  const otPay = r2(v.OT_PAY || 0);
+  const shiftAllow = r2(v.SHIFT_ALLOW || 0);
+  const grossArr = r2(v.GROSS_ARR || 0);
+  const retro552 = r2(v.RETRO_552 || 0);
+  const claimRec = r2(v.CLAIM_561_REC || 0);
+  const claimBal = r2(v.CLAIM_561_BAL || 0);
+  const g = r2(v.GROSS || (b + hra + spl + oth + otPay + shiftAllow + grossArr));
   const pfEe = r2(v.PF_EE || 0);
   const pfEr = r2(v.PF_ER ?? pfEe);
   const cs = ceilFor(ym);
@@ -2692,8 +4327,8 @@ function enrichPayrollRow(emp, v, ym, wd, pd, lop, sourceLabel) {
     taxRegime: emp.taxRegime || 'NEW',
     pan: emp.pan || '', uan: emp.uan || '', esino: emp.esino || '',
     bankIfsc: emp.bankIfsc || '', bankAcct: emp.bankAcct || '',
-    WD: wd, PD: pd, LOP: lop,
-    BASIC: b, HRA: hra, SPL: spl, OTHER_ALLOW: oth, GROSS: g,
+    WD: wd, PD: pd, LOP: lop, OT_HRS: r2((emp.otHours || 0) + (emp.doubleOtHours || 0)), NIGHT_SHIFTS: r2(emp.nightShifts || 0),
+    BASIC: b, HRA: hra, SPL: spl, OTHER_ALLOW: oth, OT_PAY: otPay, SHIFT_ALLOW: shiftAllow, GROSS_ARR: grossArr, RETRO_552: retro552, CLAIM_561_REC: claimRec, CLAIM_561_BAL: claimBal, GROSS: g,
     PF_WAGES: r2(pfElig), EPS_WAGES: r2(epsWages), EDLI_WAGES: r2(edliWages),
     PF_EE: pfEe, PF_ER: pfEr, ER_EPF: erEpf, ER_EPS: erEps, EDLI: edli, PF_ADMIN: pfAdmin,
     ESI_EE: esiEe, ESI_ER: esiEr, PT: pt, TDS: tdsAmt, OTHER_DED: othDed,
@@ -2738,7 +4373,8 @@ function applyRowFilters(rows) {
 }
 
 function activeFilterSummary() {
-  const parts = [`Source: ${RP.source === 'canonical' ? 'Validated ERP' : 'PayCore Engine'}`];
+  const parts = [`Source: ${RP.source === 'canonical' ? 'Validated ERP' : RP.source === 'saved_only' ? 'Saved Runs Only' : 'Saved Runs + Engine'}`];
+  if (RP.ledgerView === 'for_period') parts.push('View=For-Period (Restated Accrual)');
   if (RP.state !== 'ALL') parts.push('State=' + RP.state);
   if (RP.plant !== 'ALL') parts.push('Plant=' + RP.plant);
   if (RP.status !== 'ALL') parts.push('Status=' + RP.status);
@@ -2774,40 +4410,80 @@ function buildDatasetForMonths(months) {
     return { months: [ym], byMonth, allRows, sourceTag: `${CANON.meta.sourceErpName} (Canonical)` };
   }
 
-  // PayCore Engine mode: use saved S.runs[ym] where available, else compute deterministically from S.emps
+  // PayCore Engine / Saved Runs Only mode: ALWAYS prefer saved S.runs[ym] snapshot
+  let savedMonthsCount = 0, projMonthsCount = 0;
   for (const ym of months) {
     const [y, m] = ym.split('-').map(Number);
     const wd = new Date(y, m, 0).getDate();
     const pEndStr = `${y}-${String(m).padStart(2, '0')}-${String(wd).padStart(2, '0')}`;
     const savedRun = S.runs?.[ym] || (S.run?.ym === ym ? S.run : null);
-    const savedMap = savedRun ? Object.fromEntries(savedRun.rows.map(r => [r.id, r])) : {};
     const mRows = [];
-    for (const emp of S.emps) {
-      // Respect DOJ for historical months in multi-period / annual reports
-      if (months.length > 1 && emp.doj && emp.doj > pEndStr) continue;
-      if (RP.status === 'Active' && emp.status !== 'Active') continue;
-      if (emp.status !== 'Active') {
-        // Inactive employee row with zero pay (useful for Headcount/Status=ALL audits)
-        mRows.push(enrichPayrollRow(emp, {}, ym, wd, 0, 0, 'master'));
-        continue;
+
+    if (savedRun) {
+      savedMonthsCount++;
+      const seenSaved = new Set();
+      for (const sr of savedRun.rows) {
+        if (sr.err) continue;
+        seenSaved.add(sr.id);
+        const master = S.emps.find(e => e.id == sr.id) || {};
+        const snapEmp = { ...master, ...(sr.meta || {}), id: sr.id, name: sr.name || master.name || sr.id };
+        let useV = sr.v, useWd = sr.wd, usePd = sr.pd;
+        let srcTag = savedRun.finalized ? 'FINALIZED' : 'SAVED';
+        let retroSlices = sr.retroSlices || [], arrearsObj = sr.arrears || null, flagsList = sr.flags || [];
+
+        // For-Period (Restated Accrual) View: replace with the latest retro slice for `ym` across all subsequent runs!
+        if (RP.ledgerView === 'for_period') {
+          const allLater = getSettledHistoryForPeriod(sr.id, ym, '9999-99');
+          if (allLater.latest) {
+            useV = allLater.latest.v;
+            useWd = allLater.latest.wd ?? sr.wd;
+            usePd = allLater.latest.pd ?? sr.pd;
+            srcTag = allLater.latest.isRetro ? `RESTATED (in ${allLater.latest.inPeriod})` : srcTag;
+            retroSlices = []; arrearsObj = null;
+          } else if (sr.baseV) {
+            useV = sr.baseV;
+          }
+        }
+        const er = enrichPayrollRow(snapEmp, useV, ym, useWd, usePd, r2(useWd - usePd), srcTag);
+        er.retroSlices = retroSlices;
+        er.arrears = arrearsObj;
+        er.flags = flagsList;
+        mRows.push(er);
       }
-      const sr = savedMap[emp.id];
-      if (sr && !sr.err) {
-        mRows.push(enrichPayrollRow(emp, sr.v, ym, sr.wd, sr.pd, sr.wd - sr.pd, 'saved'));
-      } else {
+      if (RP.status !== 'Active') {
+        for (const emp of S.emps) {
+          if (seenSaved.has(emp.id)) continue;
+          if (emp.status !== 'Active') mRows.push(enrichPayrollRow(emp, {}, ym, wd, 0, 0, 'master'));
+        }
+      }
+    } else if (RP.source !== 'saved_only') {
+      projMonthsCount++;
+      for (const emp of S.emps) {
+        if (months.length > 1 && emp.doj && emp.doj > pEndStr) continue;
+        if (RP.status === 'Active' && emp.status !== 'Active') continue;
+        if (emp.status !== 'Active') {
+          mRows.push(enrichPayrollRow(emp, {}, ym, wd, 0, 0, 'master'));
+          continue;
+        }
         const cal = calc(emp, ym, S.rules, defaultSt);
-        mRows.push(enrichPayrollRow(emp, cal.v, ym, cal.wd, cal.pd, cal.wd - cal.pd, 'calc'));
+        const snapEmp = { ...emp, ...(cal.meta || {}) };
+        mRows.push(enrichPayrollRow(snapEmp, cal.v, ym, cal.wd, cal.pd, r2(cal.wd - cal.pd), 'PROJECTED'));
       }
     }
     const filtered = applyRowFilters(mRows);
     byMonth[ym] = filtered;
     allRows.push(...filtered);
   }
-  return { months, byMonth, allRows, sourceTag: `PayCore Engine ${S.rules.version} (#${hash(JSON.stringify(S.rules))})` };
+  const srcNote = savedMonthsCount && projMonthsCount
+    ? `Saved Runs: ${savedMonthsCount} mo, Projected: ${projMonthsCount} mo`
+    : savedMonthsCount
+      ? `Saved Runs: ${savedMonthsCount}/${months.length} mo`
+      : RP.source === 'saved_only' ? 'No Saved Runs in Scope' : `Projected: ${projMonthsCount} mo (Run Payroll to save)`;
+  return { months, byMonth, allRows, sourceTag: `${srcNote} | Rules ${S.rules.version}` };
 }
 
 function aggregateByEmployee(rows) {
-  const numKeys = ['WD','PD','LOP','BASIC','HRA','SPL','OTHER_ALLOW','GROSS','PF_WAGES','EPS_WAGES','EDLI_WAGES','PF_EE','PF_ER','ER_EPF','ER_EPS','EDLI','PF_ADMIN','ESI_EE','ESI_ER','PT','TDS','OTHER_DED','TOTAL_DED','NET','ER_COST'];
+  const numKeys = ['WD','PD','LOP','OT_HRS','NIGHT_SHIFTS','BASIC','HRA','SPL','OTHER_ALLOW','OT_PAY','SHIFT_ALLOW','GROSS','PF_WAGES','EPS_WAGES','EDLI_WAGES','PF_EE','PF_ER','ER_EPF','ER_EPS','EDLI','PF_ADMIN','ESI_EE','ESI_ER','PT','TDS','OTHER_DED','TOTAL_DED','NET','ER_COST'];
   const map = {};
   for (const r of rows) {
     if (!map[r.id]) {
@@ -3134,7 +4810,10 @@ function generateReportSpec() {
       ['1000', 'Basic Pay', 'Earning', 'BASIC'],
       ['1010', 'House Rent Allowance (HRA)', 'Earning', 'HRA'],
       ['1020', 'Special Allowance', 'Earning', 'SPL'],
-      ['1040', 'Other / Conveyance / Shift Allowances', 'Earning', 'OTHER_ALLOW'],
+      ['1040', 'Other / Conveyance Allowances', 'Earning', 'OTHER_ALLOW'],
+      ['2010', 'Shift / Night Allowance (Time Interface)', 'Earning', 'SHIFT_ALLOW'],
+      ['2020', 'Overtime Pay (Time Interface)', 'Earning', 'OT_PAY'],
+      ['/552', 'Retroactive Arrears Clearing (Gross Arr)', 'Retro', 'GROSS_ARR'],
       ['/101', 'Total Gross Earnings', 'Cumulation', 'GROSS'],
       ['/3F1', 'Employee PF Contribution (12%)', 'Deduction', 'PF_EE'],
       ['/3F3', 'Employer EPF Share (3.67% / Diff)', 'Employer', 'ER_EPF'],
@@ -3176,56 +4855,13 @@ function generateReportSpec() {
 
   if (id === 'std_payslip') {
     const targetRows = RP.empId !== 'ALL' ? empRows.filter(r => r.id === RP.empId) : empRows;
-    const docs = targetRows.map(r => ({
-      ...r,
-      docTitle: 'PAYSLIP / REMUNERATION STATEMENT',
-      docSubtitle: `${S.company.name} | Payroll Period: ${periodLbl}`,
-      metaPairs: [
-        ['Employee ID', r.id], ['Employee Name', r.name],
-        ['Plant / Location', r.plant], ['State / Cost Centre', `${r.state} / ${r.costCenter}`],
-        ['DOJ / Regime', `${r.doj || '-'} / ${r.taxRegime}`], ['Paid / LOP Days', `${r.PD} paid / ${r.LOP} LOP (of ${r.WD})`],
-        ['PAN / UAN', `${r.pan || '-'} / ${r.uan || '-'}`], ['Bank / A/c', `${r.bankIfsc || '-'} / ${r.bankAcct ? '****' + r.bankAcct.slice(-4) : '-'}`]
-      ],
-      sections: [
-        {
-          heading: 'Earnings',
-          lines: [
-            ['1000  Basic Pay', fmtINR(r.BASIC)],
-            ['1010  House Rent Allowance (HRA)', fmtINR(r.HRA)],
-            ['1020  Special Allowance', fmtINR(r.SPL)],
-            ...(r.OTHER_ALLOW ? [['1040  Other Allowances', fmtINR(r.OTHER_ALLOW)]] : []),
-            ['Gross Earnings (/101)', fmtINR(r.GROSS), true]
-          ]
-        },
-        {
-          heading: 'Statutory & Other Deductions',
-          lines: [
-            ['Employee PF Contribution (/3F1)', fmtINR(r.PF_EE)],
-            ['Employee ESI Contribution (/3E1)', fmtINR(r.ESI_EE)],
-            ['Professional Tax (/3P1)', fmtINR(r.PT)],
-            ['Income Tax TDS (/460)', fmtINR(r.TDS)],
-            ...(r.OTHER_DED ? [['Other Deductions', fmtINR(r.OTHER_DED)]] : []),
-            ['Total Deductions', fmtINR(r.TOTAL_DED), true]
-          ]
-        },
-        {
-          heading: 'Employer Statutory Contributions (Info Only)',
-          lines: [
-            ['Employer EPF (3.67% / Balance)', fmtINR(r.ER_EPF)],
-            ['Employer EPS Pension (8.33%)', fmtINR(r.ER_EPS)],
-            ['Employer ESI (3.25%)', fmtINR(r.ESI_ER)],
-            ['Total Employer Cost / CTC (/700)', fmtINR(r.ER_COST), true]
-          ]
-        }
-      ],
-      highlight: { label: 'NET PAYABLE AMOUNT (/560)', value: 'Rs. ' + fmtINR(r.NET) }
-    }));
+    const docs = targetRows.map(r => buildSinglePayslipDoc(r, periodLbl, r.source || 'SAVED'));
     const cols = [
       { k:'id', l:'Emp ID' }, { k:'name', l:'Name' }, { k:'PD', l:'Paid', n:1 },
       { k:'GROSS', l:'Gross', n:1 }, { k:'TOTAL_DED', l:'Deductions', n:1 }, { k:'NET', l:'Net Pay', n:1 }
     ];
     return {
-      ...metaBase, id, mode: 'documents', landscape: false,
+      ...metaBase, id, mode: 'payslip_docs', landscape: false,
       title: 'Employee Payslips (SAP PC00_M40_CEDT)',
       subtitle: `${docs.length} Remuneration Statement(s) | ${periodLbl}`,
       kpis: [
@@ -3234,7 +4870,7 @@ function generateReportSpec() {
         { l:'Total Deductions', v: 'Rs. ' + fmtINR(sumField(docs, 'TOTAL_DED')) },
         { l:'Total Net Pay', v: 'Rs. ' + fmtINR(sumField(docs, 'NET')) }
       ],
-      note: 'Formatted PDF generates one crisp Portrait A4 payslip per page. Use Target Employee dropdown above to export a single employee payslip.',
+      note: 'Formatted PDF generates one executive Portrait A4 side-by-side Payslip (Earnings vs Deductions + Net Pay in Words) per employee.',
       cols, rows: docs, docs
     };
   }
@@ -3324,6 +4960,54 @@ function generateReportSpec() {
       note: 'Double-entry journal summary linking Gross + Employer Contributions (Debit) to Net Pay + Statutory Liabilities (Credit).',
       cols, rows: glRows,
       efiling: { label: 'Download Finance GL CSV', filename: `GL-Posting-${months[0]}.csv`, content: glCsv, mime: 'text/csv;charset=utf-8' }
+    };
+  }
+
+  if (id === 'std_retro') {
+    const rRows = [];
+    const targetPeriods = new Set(months);
+    for (const ip of Object.keys(S.ledger || {}).sort()) {
+      const slices = S.ledger[ip]?.slices || [];
+      for (const sl of slices) {
+        if (!sl.isRetro) continue;
+        const matchPeriod = RP.ledgerView === 'for_period' ? targetPeriods.has(sl.forPeriod) : targetPeriods.has(sl.inPeriod);
+        if (!matchPeriod) continue;
+        const emp = S.emps.find(e => e.id == sl.empId) || {};
+        if (RP.state !== 'ALL' && (sl.meta?.state || emp.state) !== RP.state) continue;
+        if (RP.plant !== 'ALL' && (sl.meta?.plant || emp.plant) !== RP.plant) continue;
+        if (RP.search.trim() && !matchesSearch({ id: sl.empId, name: sl.name || emp.name || '', plant: emp.plant || '', costCenter: emp.costCenter || '' }, RP.search)) continue;
+        const d = sl.deltaVsPrev || {};
+        rRows.push({
+          IN_PER: sl.inPeriod, FOR_PER: sl.forPeriod, id: sl.empId, name: sl.name || emp.name || sl.empId,
+          SEQ: '#' + sl.seqNo, ORIG_GROSS: sl.origV?.GROSS || 0, REV_GROSS: sl.v?.GROSS || 0,
+          BASIC_ARR: d.BASIC || 0, GROSS_ARR: d.GROSS || 0, PF_ARR: d.PF_EE || 0,
+          ESI_PT_ARR: r2((d.ESI_EE || 0) + (d.PT || 0)),
+          DIFF_553: d.DIFF_553 || 0, DIFF_551: d.DIFF_551 || 0,
+          FLAGS: (sl.flags || []).join('; ') || sl.triggerReason || ''
+        });
+      }
+    }
+    const cols = [
+      { k:'IN_PER', l:'In-Period' }, { k:'FOR_PER', l:'For-Period' }, { k:'id', l:'Emp ID' }, { k:'name', l:'Name' },
+      { k:'SEQ', l:'Seq' }, { k:'ORIG_GROSS', l:'Orig Gross', n:1 }, { k:'REV_GROSS', l:'Rev Gross', n:1 },
+      { k:'BASIC_ARR', l:'Basic Arr', n:1 }, { k:'GROSS_ARR', l:'Gross Arr', n:1 }, { k:'PF_ARR', l:'PF EE Arr', n:1 },
+      { k:'ESI_PT_ARR', l:'ESI+PT Arr', n:1 }, { k:'DIFF_553', l:'Incr /553', n:1 }, { k:'DIFF_551', l:'Cumul /551', n:1 },
+      { k:'FLAGS', l:'Trigger / Statutory Flags' }
+    ];
+    const openClaims = Object.entries(S.claims || {}).filter(([, v]) => v > 0);
+    const openClaimSum = r2(openClaims.reduce((a, [, v]) => a + v, 0));
+    return {
+      ...metaBase, id, mode: 'table', landscape: true,
+      title: 'Retroactive Arrears & Adjustment Register (/551 /552 /553 /561)',
+      subtitle: `${RP.ledgerView === 'for_period' ? 'Filtered by For-Period (Accrual)' : 'Filtered by In-Period (Settlement)'} | ${periodLbl}`,
+      kpis: [
+        { l:'Retro Slices', v: rRows.length },
+        { l:'Total Gross Arrears', v: 'Rs. ' + fmtINR(sumField(rRows, 'GROSS_ARR')) },
+        { l:'Net Settled (/552)', v: 'Rs. ' + fmtINR(sumField(rRows, 'DIFF_553')) },
+        { l:'Open /561 Claims', v: openClaims.length ? `${openClaims.length} (Rs. ${fmtINR(openClaimSum)})` : 'None' }
+      ],
+      note: 'SAP-equivalent retro audit register: /553 shows incremental delta paid in In-Period (safe across multi-retros); /551 shows cumulative delta vs original payroll.',
+      cols, rows: rRows
     };
   }
 
@@ -3570,6 +5254,84 @@ function buildCustomReportSpec(empRows, metaBase) {
   };
 }
 
+
+function amountInWordsINR(num) {
+  const n = Math.round(Math.max(0, +num || 0));
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+  const tens = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+  const two = x => x < 20 ? ones[x] : (tens[Math.floor(x / 10)] + (x % 10 ? ' ' + ones[x % 10] : ''));
+  const three = x => (x >= 100 ? ones[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + two(x % 100);
+  const parts = [];
+  const cr = Math.floor(n / 10000000), lk = Math.floor((n % 10000000) / 100000), th = Math.floor((n % 100000) / 1000), rem = n % 1000;
+  if (cr) parts.push(three(cr) + ' Crore');
+  if (lk) parts.push(two(lk) + ' Lakh');
+  if (th) parts.push(two(th) + ' Thousand');
+  if (rem) parts.push(three(rem));
+  return 'Rupees ' + parts.join(' ') + ' Only';
+}
+
+function buildSinglePayslipDoc(r, periodLbl, statusBadge = 'SAVED') {
+  const earnLines = [
+    ['1000  Basic Pay', fmtINR(r.BASIC)],
+    ['1010  House Rent Allowance (HRA)', fmtINR(r.HRA)],
+    ['1020  Special Allowance', fmtINR(r.SPL)]
+  ];
+  if (r.OTHER_ALLOW) earnLines.push(['1040  Other Fixed Allowance', fmtINR(r.OTHER_ALLOW)]);
+  if (r.OT_PAY) earnLines.push([`2020  Overtime Pay (${r.OT_HRS}h)`, fmtINR(r.OT_PAY)]);
+  if (r.SHIFT_ALLOW) earnLines.push([`2010  Shift Allowance${r.NIGHT_SHIFTS ? ' (' + r.NIGHT_SHIFTS + ' sh)' : ''}`, fmtINR(r.SHIFT_ALLOW)]);
+  if (r.GROSS_ARR) earnLines.push([`/552  Retro Arrears (${(r.retroSlices || []).length} mo)`, fmtINR(r.GROSS_ARR)]);
+
+  const dedLines = [
+    ['/3F1  Employee PF (12%)', fmtINR(r.PF_EE)],
+    ['/3E1  Employee ESI (0.75%)', fmtINR(r.ESI_EE)],
+    ['/3P1  Professional Tax', fmtINR(r.PT)],
+    ['/460  Income Tax (TDS)', fmtINR(r.TDS)]
+  ];
+  if (r.OTHER_DED) dedLines.push(['3010  Other Deductions', fmtINR(r.OTHER_DED)]);
+  if (r.CLAIM_561_REC) dedLines.push(['/561  Overpayment Recovery', fmtINR(r.CLAIM_561_REC)]);
+
+  return {
+    ...r,
+    statusBadge,
+    docTitle: 'PAYSLIP / REMUNERATION STATEMENT',
+    docSubtitle: `${S.company.name} | Period: ${periodLbl} | ${statusBadge}`,
+    metaPairs: [
+      ['Employee ID', r.id], ['Employee Name', r.name],
+      ['Plant / Location', r.plant], ['State / Cost Centre', `${r.state} / ${r.costCenter}`],
+      ['Date of Joining', r.doj || '-'], ['Tax Regime', (r.taxRegime || 'NEW') + ' Regime'],
+      ['PAN', r.pan || '-'], ['UAN (EPF)', r.uan || '-'],
+      ['ESIC IP No', r.esino || '-'], ['Bank / A/c', `${r.bankIfsc || '-'} / ${r.bankAcct ? '****' + r.bankAcct.slice(-4) : '-'}`],
+      ['Work / Paid / LOP', `${r.WD} / ${r.PD} / ${r.LOP} days`], ['OT Hrs / Shifts', `${r.OT_HRS || 0} hrs / ${r.NIGHT_SHIFTS || 0} shifts`]
+    ],
+    earnLines,
+    dedLines,
+    grossStr: fmtINR(r.GROSS),
+    dedStr: fmtINR(r.TOTAL_DED),
+    netWords: amountInWordsINR(r.NET),
+    employerLines: [
+      ['ER EPF (3.67%)', fmtINR(r.ER_EPF)],
+      ['ER EPS (8.33%)', fmtINR(r.ER_EPS)],
+      ['EDLI + Admin', fmtINR(r2((r.EDLI || 0) + (r.PF_ADMIN || 0)))],
+      ['ER ESI (3.25%)', fmtINR(r.ESI_ER)],
+      ['Total CTC (/700)', fmtINR(r.ER_COST)]
+    ],
+    retroLines: (r.retroSlices || []).map(sl => [
+      `${sl.forPeriod} (Seq #${sl.seqNo})`,
+      fmtINR(sl.deltaVsPrev?.GROSS || 0),
+      fmtINR(r2((sl.deltaVsPrev?.PF_EE || 0) + (sl.deltaVsPrev?.ESI_EE || 0) + (sl.deltaVsPrev?.PT || 0))),
+      fmtINR(sl.deltaVsPrev?.DIFF_553 || 0)
+    ]),
+    claimNote: r.CLAIM_561_BAL > 0 ? `Unrecovered /561 Claim Balance Carried Forward: Rs. ${fmtINR(r.CLAIM_561_BAL)}` : '',
+    sections: [
+      { heading: 'Earnings', lines: [...earnLines, ['Gross Earnings (/101)', fmtINR(r.GROSS), true]] },
+      { heading: 'Deductions', lines: [...dedLines, ['Total Deductions', fmtINR(r.TOTAL_DED), true]] },
+      ...((r.retroSlices || []).length ? [{ heading: 'Retroactive Arrears Breakdown (/552)', lines: (r.retroSlices || []).map(sl => [`For-Period ${sl.forPeriod} (Gross ${fmtINR(sl.deltaVsPrev?.GROSS || 0)}, Stat ${fmtINR(r2((sl.deltaVsPrev?.PF_EE||0)+(sl.deltaVsPrev?.ESI_EE||0)+(sl.deltaVsPrev?.PT||0)))})`, fmtINR(sl.deltaVsPrev?.DIFF_553 || 0)]) }] : [])
+    ],
+    highlight: { label: 'NET PAYABLE AMOUNT (/560)', value: 'Rs. ' + fmtINR(r.NET) }
+  };
+}
+
 // ==================== 4. REPORT PREVIEW RENDERER ====================
 function renderActiveReport() {
   const outEl = $('#rp_out');
@@ -3591,7 +5353,7 @@ function renderActiveReport() {
   const previewLimit = 250;
   const shownRows = spec.rows.slice(0, previewLimit);
 
-  const bodyHtml = spec.mode === 'documents'
+  const bodyHtml = (spec.mode === 'documents' || spec.mode === 'payslip_docs')
     ? (spec.docs.length
         ? spec.docs.slice(0, 12).map(d => `<div class=slip>
             <div class=slip-hdr>
@@ -3622,7 +5384,7 @@ function renderActiveReport() {
       </div>
       <span class=pill>${E(spec.periodLabel)}</span>
     </div>
-    <div class=mu style="margin-top:4px">${E(spec.filterSummary)} &middot; Rules: ${E(spec.rulesVersion)}</div>
+    <div class=mu style="margin-top:4px">${E(spec.filterSummary)} &middot; ${E(spec.sourceTag)}</div>
 
     <div class=kpis>${spec.kpis.map(k => `<div class=kpi><div class=kl>${E(k.l)}</div><div class=kv>${E(k.v)}</div></div>`).join('')}</div>
 
@@ -3724,7 +5486,7 @@ function assemblePdfBinary(pageStreams, pageW, pageH) {
 
 function buildFormattedPdf(spec) {
   const te = new TextEncoder();
-  const isDoc = spec.mode === 'documents';
+  const isDoc = spec.mode === 'documents' || spec.mode === 'payslip_docs';
   const W = (!isDoc && spec.landscape) ? 841.89 : 595.28;
   const H = (!isDoc && spec.landscape) ? 595.28 : 841.89;
   const M = 28;
@@ -3742,8 +5504,138 @@ function buildFormattedPdf(spec) {
     return text(Math.max(M, xRight - estW), y, clean, size, bold, rgb);
   };
 
+  if (spec.mode === 'payslip_docs' && spec.docs?.length) {
+    // Executive Portrait A4 Side-by-Side Payslip Layout (Earnings vs Deductions + Amount in Words)
+    const totalPages = spec.docs.length;
+    spec.docs.forEach((doc, idx) => {
+      let s = '';
+      s += rect(M, H - M - 58, CW, 58, '0.12 0.37 0.29');
+      s += text(M + 12, H - M - 20, pdfTrunc(spec.company.name, CW - 160, 12.5), 12.5, true, '1 1 1');
+      s += text(M + 12, H - M - 35, 'PAYSLIP / REMUNERATION STATEMENT', 9.5, true, '0.82 0.96 0.90');
+      s += text(M + 12, H - M - 48, pdfTrunc(`${spec.company.address || ''} | TAN: ${spec.company.tan} | EPF: ${spec.company.pfCode}`, CW - 170, 7.3), 7.3, false, '0.86 0.95 0.91');
+      s += textRight(W - M - 12, H - M - 20, `Period: ${spec.periodLabel}`, 9.5, true, '1 1 1');
+      s += textRight(W - M - 12, H - M - 35, doc.statusBadge || 'SAVED', 8, true, '0.78 0.95 0.88');
+      s += textRight(W - M - 12, H - M - 48, `Emp ID: ${doc.id}`, 8, false, '0.88 0.96 0.92');
+
+      let y = H - M - 70;
+      const metaRows = Math.ceil(doc.metaPairs.length / 2);
+      const boxH = metaRows * 15 + 12;
+      s += rect(M, y - boxH, CW, boxH, '0.96 0.98 0.97');
+      s += strokeRect(M, y - boxH, CW, boxH, '0.78 0.85 0.81', 0.7);
+      const halfW = CW / 2;
+      doc.metaPairs.forEach(([k, v], mi) => {
+        const col = mi % 2, row = Math.floor(mi / 2);
+        const mx = M + 10 + col * halfW;
+        const my = y - 14 - row * 15;
+        s += text(mx, my, k + ':', 7.8, true, '0.33 0.40 0.37');
+        s += text(mx + 86, my, pdfTrunc(v, halfW - 96, 8.2), 8.2, false, '0.09 0.13 0.11');
+      });
+      y -= boxH + 14;
+
+      const colW = (CW - 8) / 2;
+      const leftX = M, rightX = M + colW + 8;
+      const hdrH = 20;
+      s += rect(leftX, y - hdrH, colW, hdrH, '0.16 0.42 0.33');
+      s += text(leftX + 8, y - 13.5, 'EARNINGS', 8.5, true, '1 1 1');
+      s += textRight(leftX + colW - 8, y - 13.5, 'AMOUNT (INR)', 8.5, true, '1 1 1');
+
+      s += rect(rightX, y - hdrH, colW, hdrH, '0.16 0.42 0.33');
+      s += text(rightX + 8, y - 13.5, 'DEDUCTIONS', 8.5, true, '1 1 1');
+      s += textRight(rightX + colW - 8, y - 13.5, 'AMOUNT (INR)', 8.5, true, '1 1 1');
+      y -= hdrH;
+
+      const maxLines = Math.max(doc.earnLines.length, doc.dedLines.length, 4);
+      const rH = 19;
+      for (let li = 0; li < maxLines; li++) {
+        if (li % 2 === 1) {
+          s += rect(leftX, y - rH, colW, rH, '0.97 0.98 0.97');
+          s += rect(rightX, y - rH, colW, rH, '0.97 0.98 0.97');
+        }
+        s += hline(leftX, leftX + colW, y - rH, '0.88 0.90 0.89', 0.4);
+        s += hline(rightX, rightX + colW, y - rH, '0.88 0.90 0.89', 0.4);
+        if (doc.earnLines[li]) {
+          s += text(leftX + 8, y - 13, pdfTrunc(doc.earnLines[li][0], colW - 76, 8.2), 8.2, false);
+          s += textRight(leftX + colW - 8, y - 13, doc.earnLines[li][1], 8.2, false);
+        }
+        if (doc.dedLines[li]) {
+          s += text(rightX + 8, y - 13, pdfTrunc(doc.dedLines[li][0], colW - 76, 8.2), 8.2, false);
+          s += textRight(rightX + colW - 8, y - 13, doc.dedLines[li][1], 8.2, false);
+        }
+        y -= rH;
+      }
+
+      const tH = 22;
+      s += rect(leftX, y - tH, colW, tH, '0.88 0.94 0.91');
+      s += strokeRect(leftX, y - tH, colW, tH, '0.12 0.37 0.29', 0.6);
+      s += text(leftX + 8, y - 14.5, 'GROSS EARNINGS (/101)', 8.5, true, '0.10 0.28 0.21');
+      s += textRight(leftX + colW - 8, y - 14.5, doc.grossStr, 9, true, '0.10 0.28 0.21');
+
+      s += rect(rightX, y - tH, colW, tH, '0.88 0.94 0.91');
+      s += strokeRect(rightX, y - tH, colW, tH, '0.12 0.37 0.29', 0.6);
+      s += text(rightX + 8, y - 14.5, 'TOTAL DEDUCTIONS', 8.5, true, '0.10 0.28 0.21');
+      s += textRight(rightX + colW - 8, y - 14.5, doc.dedStr, 9, true, '0.10 0.28 0.21');
+      y -= tH + 16;
+
+      s += rect(M, y - 42, CW, 42, '0.12 0.37 0.29');
+      s += text(M + 12, y - 17, doc.highlight.label, 10, true, '1 1 1');
+      s += textRight(W - M - 12, y - 18, doc.highlight.value, 13, true, '1 1 1');
+      s += text(M + 12, y - 33, pdfTrunc('In Words: ' + doc.netWords, CW - 24, 8), 8, false, '0.85 0.96 0.91');
+      y -= 56;
+
+      s += rect(M, y - 16, CW, 16, '0.92 0.96 0.94');
+      s += text(M + 8, y - 11.5, 'EMPLOYER STATUTORY CONTRIBUTIONS & COST TO COMPANY (INFORMATION ONLY)', 7.6, true, '0.12 0.37 0.29');
+      y -= 16;
+      const eW = CW / doc.employerLines.length;
+      s += rect(M, y - 30, CW, 30, '0.98 0.99 0.98');
+      s += strokeRect(M, y - 30, CW, 30, '0.82 0.86 0.83', 0.5);
+      doc.employerLines.forEach(([k, v], ei) => {
+        const ex = M + ei * eW + 6;
+        s += text(ex, y - 11, pdfTrunc(k, eW - 10, 7), 7, true, '0.35 0.42 0.39');
+        s += text(ex, y - 24, pdfTrunc('Rs. ' + v, eW - 10, 8.2), 8.2, true, '0.09 0.13 0.11');
+      });
+      y -= 42;
+
+      if (doc.retroLines?.length || doc.claimNote) {
+        s += rect(M, y - 16, CW, 16, '0.98 0.94 0.86');
+        s += text(M + 8, y - 11.5, 'RETROACTIVE ARREARS & RECOVERY BREAKDOWN (/552 /553 /561)', 7.6, true, '0.54 0.35 0.00');
+        y -= 16;
+        if (doc.retroLines?.length) {
+          const rCols = [0, 140, 270, 400];
+          s += rect(M, y - 14, CW, 14, '0.95 0.96 0.95');
+          s += text(M + 8, y - 10, 'For-Period', 7.2, true);
+          s += textRight(M + 250, y - 10, 'Gross Delta', 7.2, true);
+          s += textRight(M + 390, y - 10, 'PF/ESI/PT Delta', 7.2, true);
+          s += textRight(W - M - 8, y - 10, 'Net Arrears (/553)', 7.2, true);
+          y -= 14;
+          for (const rl of doc.retroLines.slice(0, 6)) {
+            s += hline(M, W - M, y - 14, '0.88 0.90 0.89', 0.4);
+            s += text(M + 8, y - 10, rl[0], 7.4, false);
+            s += textRight(M + 250, y - 10, rl[1], 7.4, false);
+            s += textRight(M + 390, y - 10, rl[2], 7.4, false);
+            s += textRight(W - M - 8, y - 10, rl[3], 7.4, true);
+            y -= 14;
+          }
+        }
+        if (doc.claimNote) {
+          s += text(M + 8, y - 11, doc.claimNote, 7.5, true, '0.70 0.15 0.12');
+          y -= 15;
+        }
+        y -= 8;
+      }
+
+      s += text(M, y, 'Computer-generated deterministic payslip. No signature required. Verify statutory deductions against EPFO / ESIC / TRACES.', 7.4, false, '0.42 0.46 0.44');
+      s += text(M, y - 11, `Rules Version: ${spec.rulesVersion} | Source: ${spec.sourceTag}`, 7.4, false, '0.42 0.46 0.44');
+
+      s += hline(M, W - M, M + 14, '0.80 0.84 0.81', 0.6);
+      s += text(M, M + 4, `PayCore Lab Deterministic Audit Ledger | Generated ${spec.generatedAt}`, 7.4, false, '0.42 0.46 0.44');
+      s += textRight(W - M, M + 4, `Page ${idx + 1} of ${totalPages}`, 7.5, true, '0.25 0.32 0.29');
+      streams.push(s);
+    });
+    return assemblePdfBinary(streams, W, H);
+  }
+
   if (isDoc && spec.docs?.length) {
-    // Portrait A4 Document / Certificate Layout (Payslips & Form 16 Part B)
+    // Portrait A4 Document / Certificate Layout (Form 16 Part B)
     const totalPages = spec.docs.length;
     spec.docs.forEach((doc, idx) => {
       let s = '';
@@ -3965,6 +5857,13 @@ function restoreBackup(el) {
       if (d.cfg) S.cfg = d.cfg;
       if (d.learned) S.learned = d.learned;
       if (d.runs) S.runs = d.runs;
+      if (d.empHistory) S.empHistory = d.empHistory;
+      if (d.payrollStatus) S.payrollStatus = d.payrollStatus;
+      if (d.claims) S.claims = d.claims;
+      if (d.ledger) S.ledger = d.ledger;
+      if (d.pcr) S.pcr = { ...DEFAULT_PCR(), ...d.pcr };
+      if (d.timeData) S.timeData = d.timeData;
+      if (d.timeCfg) S.timeCfg = { ...DEFAULT_TIME_CFG, ...d.timeCfg };
       if (Array.isArray(d.customReports)) S.customReports = d.customReports;
       if (d.company) S.company = { ...DEFAULT_COMPANY, ...d.company };
       save(); go('u');
@@ -3988,14 +5887,15 @@ function clearAllEmployees() {
     : `Clear all ${count} employee record(s) from this device? (Last payroll run will be kept.)`;
   if (!confirm(msg)) return;
   S.emps = [];
-  if (alsoRun) { S.run = null; S.runs = {}; P = null; CANON = null; RP.last = null; }
+  S.empHistory = {}; S.payrollStatus = {}; S.claims = {};
+  if (alsoRun) { S.run = null; S.runs = {}; S.ledger = {}; P = null; CANON = null; RP.last = null; SIM_RUN = null; RETRO_PREVIEW = null; }
   save(); go('t');
   H($('#tmsg'), `<span class=ok>Cleared ${count} employee record(s)${alsoRun ? ' and last payroll run' : ''}.</span>`);
 }
 
 function clearRunAndValidation() {
   if (!TEST_MODE) return;
-  S.run = null; S.runs = {}; P = null; CANON = null; RP.last = null;
+  S.run = null; S.runs = {}; S.ledger = {}; S.payrollStatus = {}; S.claims = {}; P = null; CANON = null; RP.last = null; SIM_RUN = null; RETRO_PREVIEW = null;
   save(); go('t');
   H($('#tmsg'), '<span class=ok>Cleared last payroll run and active validation state. Master employees preserved.</span>');
 }
@@ -4011,7 +5911,7 @@ function clearLearnedMappings() {
 async function factoryResetAll() {
   if (!TEST_MODE) return;
   if (!confirm('Factory reset will delete ALL employees, payroll runs, learned mappings, and custom rules on this device. Continue?')) return;
-  S.emps = []; S.run = null; S.runs = {}; S.rules = RULES; S.customReports = []; S.company = { ...DEFAULT_COMPANY }; RP.last = null;
+  S.emps = []; S.empHistory = {}; S.payrollStatus = {}; S.claims = {}; S.ledger = {}; S.run = null; S.runs = {}; S.pcr = DEFAULT_PCR(); S.timeData = {}; S.timeCfg = JSON.parse(JSON.stringify(DEFAULT_TIME_CFG)); S.rules = RULES; S.customReports = []; S.company = { ...DEFAULT_COMPANY }; RP.last = null; SIM_RUN = null;
   S.cfg = { ym: new Date().toISOString().slice(0, 7), st: 'TN' };
   S.learned = { cols: { validate: {}, migrate: {} }, comps: {} };
   M = null; P = null; CANON = null;
@@ -4029,6 +5929,8 @@ function seedStandardTestEmps() {
     { id:'E007', name:'Sundar V', doj:'2024-10-10', state:'TN', plant:'Erode', basic:8000, hra:0, special:3000, otherAllow:0, lop:0, status:'Active', _src:'test seed' },
     { id:'E008', name:'Ganesh K', doj:'2022-04-01', state:'TN', plant:'Erode', basic:60000, hra:0, special:40000, otherAllow:0, lop:0, status:'Active', _src:'test seed' }
   ];
+  S.empHistory = {}; S.payrollStatus = {}; S.claims = {};
+  S.emps.forEach(e => ensureEmpHistory(e));
   save(); go('t');
   H($('#tbench'), '<span class=ok>Loaded 6 standard acceptance-test employees (E001–E008) into Master.</span>');
 }
@@ -4059,6 +5961,8 @@ function seedSyntheticWorkforce(n) {
     });
   }
   S.emps = outEmps;
+  S.empHistory = {}; S.payrollStatus = {}; S.claims = {};
+  S.emps.forEach(e => ensureEmpHistory(e));
   save(); go('t');
   H($('#tbench'), `<span class=ok>Generated ${n} synthetic manufacturing employees across TN &amp; KA.</span>`);
 }
@@ -4244,6 +6148,78 @@ function runBuiltInSelfTests() {
     }
   });
 
+  // 8. Payroll Control Record Lock, Kronos Time Interface Valuation, Multi-Period Saved Runs & Payslip PDF
+  chk('v6: Control Record Lock, Kronos Time Interface, Saved Runs & Payslip PDF', () => {
+    const origEmps = S.emps, origPcr = JSON.parse(JSON.stringify(S.pcr)), origTime = JSON.parse(JSON.stringify(S.timeData));
+    try {
+      S.emps = [{ id:'K001', name:'Arun Kumar', doj:'2020-01-01', state:'TN', plant:'TN01-Chennai', costCenter:'IN01CHN01', basic:24000, hra:9600, special:6400, otherAllow:0, lop:0, status:'Active', pan:'ABCDE1234F', uan:'109920260001', esino:'', bankIfsc:'HDFC0000142', bankAcct:'301000009999' }];
+      S.pcr = { ...DEFAULT_PCR(), currentPeriod: '2026-12', status: 'RELEASED_FOR_PAYROLL', enforceLock: true };
+      assertEq(checkPcrMasterLock().locked, true, 'Locked when Released for Payroll');
+      S.pcr.status = 'RELEASED_FOR_CORRECTION';
+      assertEq(checkPcrMasterLock().locked, false, 'Unlocked when Released for Correction');
+      S.timeData = { '2026-12': { 'K001': { id:'K001', lopDays:2, otHours:10, doubleOtHours:0, nightShifts:5, directAllow:0, source:'KRONOS' } } };
+      const r = calc(S.emps[0], '2026-12', S.rules, 'TN');
+      assertEq(r.pd, 29, 'Paid days 31-2=29');
+      if (!(r.v.OT_PAY > 0) || r.v.SHIFT_ALLOW !== 750) throw `Time pay mismatch: OT=${r.v.OT_PAY}, Shift=${r.v.SHIFT_ALLOW}`;
+      const words = amountInWordsINR(r.v.NET);
+      if (!words.startsWith('Rupees ') || !words.endsWith(' Only')) throw 'Words failed: ' + words;
+      const runObj = { ym:'2026-12', rv:S.rules.version, h:'test', mode:'LIVE', finalized:true, rows:[r] };
+      const pdfBytes = buildFormattedPdf(buildPayslipSpecFromRun(runObj, [r]));
+      const head = new TextDecoder().decode(pdfBytes.subarray(0, 8));
+      if (!head.startsWith('%PDF-1.4')) throw 'Invalid Payslip PDF header';
+      return `PCR lock OK, Kronos OT=${r.v.OT_PAY} & Shift=${r.v.SHIFT_ALLOW}, Payslip PDF=${pdfBytes.length}B`;
+    } finally {
+      S.emps = origEmps; S.pcr = origPcr; S.timeData = origTime;
+    }
+  });
+
+  // 9. Bi-Temporal Retroactive Accounting (For/In Ledger, /551 /553 /552 Multi-Retro Safety, ESI Lock, /561 Claim Cap)
+  chk('v7: Bi-Temporal Retro (/551 /553 /552), Multi-Retro Safety, ESI Lock & /561 Cap', () => {
+    const bak = { emps: S.emps, empHistory: S.empHistory, payrollStatus: S.payrollStatus, claims: S.claims, ledger: S.ledger, runs: S.runs, pcr: S.pcr, timeData: S.timeData };
+    try {
+      S.emps = []; S.empHistory = {}; S.payrollStatus = {}; S.claims = {}; S.ledger = {}; S.runs = {}; S.timeData = {};
+      S.pcr = { ...DEFAULT_PCR(), currentPeriod: '2026-10', earliestRetroPeriod: '2026-04', maxRecoveryPct: 50, status: 'RELEASED_FOR_PAYROLL' };
+      const e0 = { id:'RT01', name:'Saravanan Retro', doj:'2020-07-01', state:'TN', plant:'TN03', costCenter:'IN01CBE01', basic:10000, hra:4000, special:2400, otherAllow:0, lop:0, status:'Active' };
+      S.emps = [e0];
+      recordEmpSlice(e0, '2020-07-01', 'Hire', false);
+      // 1) Settle Oct & Nov at Gross = 16,400 (ESI covered!)
+      for (const m of ['2026-10', '2026-11']) {
+        const res = calcEmployeeWithRetro(e0, m, 'TN');
+        S.runs[m] = { ym: m, finalized: true, rows: [res] };
+        S.ledger[m] = { inPeriod: m, finalized: true, slices: res.ledgerSlices };
+        ensurePayrollStatus('RT01').accountedTo = m;
+      }
+      // 2) Backdated salary hike effective 2026-10-01 pushing Gross to 22,000 (> 21,000 ESI threshold!)
+      const e1 = { ...e0, basic: 13500, hra: 5400, special: 3100 };
+      S.emps = [e1];
+      const trig1 = recordEmpSlice(e1, '2026-10-01', 'Backdated Hike #1', true);
+      assertEq(trig1.triggered, true, 'PA0003 triggered');
+      assertEq(trig1.retroYm, '2026-10', 'Retro from 2026-10');
+      // 3) Run Dec 2026 -> expects 2 retro slices (Oct & Nov), Gross Arr = (22000-16400)*2 = 11200, ESI lock active
+      const decRes = calcEmployeeWithRetro(e1, '2026-12', 'TN');
+      assertEq(decRes.retroSlices.length, 2, '2 retro slices (Oct & Nov)');
+      assertEq(decRes.arrears.GROSS_ARR, 11200, 'Gross Arrears 5600*2');
+      if (!decRes.flags.some(f => f.includes('ESI Contribution-Period Lock'))) throw 'Expected ESI Contribution-Period Lock flag';
+      S.runs['2026-12'] = { ym: '2026-12', finalized: true, rows: [decRes] };
+      S.ledger['2026-12'] = { inPeriod: '2026-12', finalized: true, slices: decRes.ledgerSlices };
+      ensurePayrollStatus('RT01').accountedTo = '2026-12';
+      ensurePayrollStatus('RT01').earliestMdChange = '';
+      // 4) Second backdated hike on SAME 2026-10 (+1000 Basic -> +1000 Gross/mo) in Jan 2027 -> verify /553 pays ONLY +1000/mo, NOT +6600/mo!
+      const e2 = { ...e1, basic: 14500 };
+      S.emps = [e2];
+      recordEmpSlice(e2, '2026-10-01', 'Backdated Hike #2', true);
+      const janRes = calcEmployeeWithRetro(e2, '2027-01', 'TN');
+      assertEq(janRes.retroSlices.length, 3, '3 retro slices (Oct, Nov, Dec)');
+      assertEq(janRes.arrears.GROSS_ARR, 3000, 'Multi-retro /553 incremental = 1000*3 (no double-pay)');
+      // 5) Executive Arrears Payslip PDF generation check
+      const pdfBytes = buildFormattedPdf(buildPayslipSpecFromRun({ ym:'2026-12', rv:S.rules.version, h:'r7', mode:'LIVE', finalized:true, rows:[decRes] }, [decRes]));
+      if (!new TextDecoder().decode(pdfBytes.subarray(0, 8)).startsWith('%PDF-1.4')) throw 'Invalid Arrears Payslip PDF';
+      return `Hike1 Arr=${decRes.arrears.GROSS_ARR}, ESI-Lock OK, Multi-Retro /553=${janRes.arrears.GROSS_ARR}, PDF=${pdfBytes.length}B`;
+    } finally {
+      Object.assign(S, bak);
+    }
+  });
+
   const passed = results.filter(r => r.ok).length;
   H($('#tselftest'), `<div class=mu><b>${passed} of ${results.length} self-tests passed.</b></div>
     <div class=t style="margin-top:6px"><table><tr><th>Test<th>Status<th>Details</tr>
@@ -4264,6 +6240,13 @@ function runBuiltInSelfTests() {
     if (!S.runs) S.runs = S.run ? { [S.run.ym]: S.run } : {};
     if (!Array.isArray(S.customReports)) S.customReports = [];
     if (!S.company) S.company = { ...DEFAULT_COMPANY };
+    if (!S.pcr) S.pcr = DEFAULT_PCR();
+    if (!S.empHistory) S.empHistory = {};
+    if (!S.payrollStatus) S.payrollStatus = {};
+    if (!S.claims) S.claims = {};
+    if (!S.ledger) S.ledger = {};
+    if (!S.timeData) S.timeData = {};
+    if (!S.timeCfg) S.timeCfg = JSON.parse(JSON.stringify(DEFAULT_TIME_CFG));
   }
   if (!S.rules.stat || S.rules.version != RULES.version) S.rules = RULES;
   navigator.storage?.persist?.();
