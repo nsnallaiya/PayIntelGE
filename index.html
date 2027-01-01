@@ -94,11 +94,13 @@ pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);pa
 .tax-box{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--bg)}
 .tax-box.win{border:2px solid var(--ok);background:var(--ac2)}
 @media(max-width:600px){.tax-cmp{grid-template-columns:1fr}}
+.fg-hdr{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;color:var(--ac);margin:10px 0 4px;padding-bottom:2px;border-bottom:1px solid var(--bd)}
+.fld label{display:block;font-size:12px;color:var(--mu);font-weight:600}
 </style>
 </head>
 <body>
 <header class="appbar no-print">
-  <div class=brand>PayCore Lab <span class="pill ok">v8.1</span></div>
+  <div class=brand>PayCore Lab <span class="pill ok">v8.2</span></div>
   <div class=mu>India Statutory Tax &middot; Retro &middot; Time &middot; PA03 &middot; Offline</div>
 </header>
 <main id="main"></main>
@@ -107,7 +109,7 @@ pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;background:var(--bg);pa
 // ============================================================================
 // 0. BUILD FEATURE FLAG (set to false for production to hide the Test tab)
 // ============================================================================
-const APP_VERSION = 'v8.1';
+const APP_VERSION = 'v8.2';
 const TEST_MODE = true;
 
 // ============================================================================
@@ -2425,21 +2427,66 @@ const stSel = id => `<select id="${id}">${['TN', 'KA', 'NONE'].map(s => `<option
 const V = {
   m: () => {
     const bad = S.emps.filter(e => conv({ ...e, _nodoj: e._src == 'results file' }).p.length).length;
-    const ph = { id:'id', name:'name', doj:'doj dd/mm/yyyy', state:'state TN or KA', plant:'plant', basic:'basic', hra:'hra (blank = 40%)', special:'special allow', otherAllow:'other allow (conv)', lop:'lop days', status:'status Active/Inactive' };
     const defEff = (S.pcr?.currentPeriod || S.cfg.ym) + '-01';
     const retroPendingCnt = Object.values(S.payrollStatus || {}).filter(ps => ps && (ps.earliestMdChange || ps.earliestTimeChange)).length;
     return `${renderPcrLockBanner('Master Data')}<div class=c>
       <div class=row style="justify-content:space-between">
-        <h2 style="margin:0">Employee master (${S.emps.length})</h2>
-        ${retroPendingCnt ? `<span class="pill wn">${retroPendingCnt} pending retro trigger(s)</span>` : ''}
+        <div class=row>
+          <h2 style="margin:0">Employee Master (${S.emps.length})</h2>
+          <span id=emp_edit_badge class=pill>New Employee</span>
+        </div>
+        <div class=row>
+          ${retroPendingCnt ? `<span class="pill wn">${retroPendingCnt} pending retro trigger(s)</span>` : ''}
+          <button class="sm s" onclick="clearEmpForm()">Clear / New Form</button>
+        </div>
       </div>
-      <div class=mu>Bi-temporal effective-dated master stored locally. ${bad ? bad + ' record(s) fail checks.' : 'All records pass checks.'}</div>
-      <div class=g>${F.map(f => `<input id="f_${f}" placeholder="${ph[f] || f}" ${['basic','hra','special','otherAllow','lop'].includes(f) ? 'inputmode=decimal' : ''}>`).join('')}</div>
-      <div class=g style="margin-top:4px">
-        <div><label class=mu>Effective From (for Salary Revision / Backdated Retro)<input type=date id=f_eff value="${E(defEff)}"></label></div>
-        <div><label class=mu>Change Reason (Audit Trail)<input id=f_reason placeholder="e.g. Appraisal hike, Grade revision, Correction"></label></div>
+      <div class=mu style="margin-top:3px">Bi-temporal effective-dated master stored locally. ${bad ? bad + ' record(s) fail checks.' : 'All records pass checks.'}</div>
+
+      <div class=fg-hdr>1. Core Employee Details</div>
+      <div class=g3>
+        <div class=fld><label>Employee ID *<input id=f_id placeholder="e.g. E001"></label></div>
+        <div class=fld><label>Employee Name *<input id=f_name placeholder="e.g. Ravi Kumar"></label></div>
+        <div class=fld><label>Date of Joining *<input id=f_doj placeholder="YYYY-MM-DD or DD/MM/YYYY"></label></div>
+        <div class=fld><label>State (PT Slab)<input id=f_state list=dl_states placeholder="TN, KA, or NONE"></label></div>
+        <div class=fld><label>Plant / Location<input id=f_plant placeholder="e.g. Chennai, Erode, Bengaluru"></label></div>
+        <div class=fld><label>Employment Status<select id=f_status><option value=Active>Active</option><option value=Inactive>Inactive</option></select></label></div>
       </div>
-      <button onclick="addE()">Save Employee (Create / Effective-Dated Revision)</button><div id=msg class="mu bad"></div>
+      <datalist id=dl_states><option value="TN"><option value="KA"><option value="NONE"></datalist>
+
+      <div class=fg-hdr>2. Monthly Compensation &amp; Default Attendance</div>
+      <div class=g3>
+        <div class=fld><label>Basic Pay (INR) *<input id=f_basic inputmode=decimal placeholder="e.g. 32000"></label></div>
+        <div class=fld><label>HRA (INR &mdash; 0 or blank = 40% Basic)<input id=f_hra inputmode=decimal placeholder="0 = auto 40%"></label></div>
+        <div class=fld><label>Special Allowance (INR)<input id=f_special inputmode=decimal placeholder="e.g. 18000"></label></div>
+        <div class=fld><label>Other Fixed Allowance / Conv. (INR)<input id=f_otherAllow inputmode=decimal placeholder="e.g. 1600"></label></div>
+        <div class=fld><label>Default LOP Days<input id=f_lop inputmode=decimal placeholder="0"></label></div>
+      </div>
+
+      <div class=fg-hdr>3. Effective Dating &amp; Retro Audit</div>
+      <div class=g>
+        <div class=fld><label>Effective From (for Salary Revision / Backdated Retro)<input type=date id=f_eff value="${E(defEff)}"></label></div>
+        <div class=fld><label>Change Reason (Audit Trail)<input id=f_reason placeholder="e.g. Appraisal hike, Grade revision, Correction"></label></div>
+      </div>
+
+      <details id=emp_stat_det>
+        <summary>4. Statutory IDs, Tax Regime &amp; Bank Details (Optional)</summary>
+        <div class=g3 style="margin-top:6px">
+          <div class=fld><label>PAN (10-char)<input id=f_pan placeholder="ABCDE1234F"></label></div>
+          <div class=fld><label>UAN (EPF)<input id=f_uan placeholder="12-digit UAN"></label></div>
+          <div class=fld><label>ESIC IP Number<input id=f_esino placeholder="10-digit ESIC No"></label></div>
+          <div class=fld><label>Cost Centre<input id=f_costCenter placeholder="e.g. IN01CHN01"></label></div>
+          <div class=fld><label>Income Tax Regime<select id=f_taxRegime><option value=NEW>NEW (Default)</option><option value=OLD>OLD (Exemptions)</option></select></label></div>
+          <div class=fld><label>Bank IFSC Code<input id=f_bankIfsc placeholder="e.g. HDFC0000142"></label></div>
+          <div class=fld><label>Bank Account Number<input id=f_bankAcct placeholder="Account number"></label></div>
+        </div>
+        <label class=chk><input type=checkbox id=f_pfHigher> Voluntary Higher PF on Actual Wages — Uncapped (SAP PA0587)</label>
+      </details>
+
+      <div class=g style="margin-top:8px">
+        <button onclick="addE()">Save Employee (Create / Effective-Dated Revision)</button>
+        <button class=s onclick="clearEmpForm()">Reset / New Employee</button>
+      </div>
+      <div id=msg class="mu bad"></div>
       <div id=emp_hist_box></div></div>
       <div class="c t"><table><tr><th>ID<th>Name<th>State<th class=r>Basic<th class=r>SPL<th class=r>Other<th>Status / Retro (PA0003)</tr>
       ${S.emps.map(e => {
@@ -2686,14 +2733,37 @@ const V = {
 // ============================================================================
 // 10. MASTER & MIGRATION ACTIONS
 // ============================================================================
+const STAT_FORM_FIELDS = ['pan', 'uan', 'esino', 'costCenter', 'taxRegime', 'bankIfsc', 'bankAcct'];
+
+function clearEmpForm() {
+  F.forEach(f => {
+    const el = $('#f_' + f);
+    if (!el) return;
+    el.value = f === 'status' ? 'Active' : '';
+  });
+  STAT_FORM_FIELDS.forEach(k => {
+    const el = $('#f_' + k);
+    if (!el) return;
+    el.value = k === 'taxRegime' ? 'NEW' : '';
+  });
+  if ($('#f_pfHigher')) $('#f_pfHigher').checked = false;
+  if ($('#f_eff')) $('#f_eff').value = (S.pcr?.currentPeriod || S.cfg.ym) + '-01';
+  if ($('#f_reason')) $('#f_reason').value = '';
+  if ($('#emp_edit_badge')) {
+    $('#emp_edit_badge').textContent = 'New Employee';
+    $('#emp_edit_badge').className = 'pill';
+  }
+  H($('#msg'), '');
+  H($('#emp_hist_box'), '');
+}
+
 function addE() {
   const lk = checkPcrMasterLock();
   if (lk.locked) return H($('#msg'), E(lk.msg));
   const o = {}; F.forEach(f => o[f] = $('#f_' + f).value);
+  STAT_FORM_FIELDS.forEach(k => { if ($('#f_' + k)) o[k] = $('#f_' + k).value; });
+  if ($('#f_pfHigher')) o.pfHigher = $('#f_pfHigher').checked ? 'X' : '';
   const existing = S.emps.find(x => x.id == String(o.id || '').trim());
-  if (existing) {
-    for (const k of ['pfHigher','taxRegime','pan','uan','esino','costCenter','bankIfsc','bankAcct']) if (existing[k] !== undefined) o[k] = existing[k];
-  }
   const { e, p } = conv(o);
   if (p.length) return H($('#msg'), E(p.join('; ')));
   const effFrom = parseDate($('#f_eff')?.value) || (existing ? (S.pcr?.currentPeriod || S.cfg.ym) + '-01' : (e.doj || '2026-04-01'));
@@ -2702,15 +2772,33 @@ function addE() {
   const retroInfo = recordEmpSlice(e, effFrom, reason, !!existing);
   const i = S.emps.findIndex(x => x.id == e.id);
   i < 0 ? S.emps.push(e) : S.emps[i] = e;
+  if (S.taxDecl?.[e.id] && e.taxRegime) S.taxDecl[e.id].regime = e.taxRegime;
   save(); go('m');
   if (retroInfo.triggered) {
     H($('#msg'), `<span class=ok>Saved effective ${E(effFrom)}. Retroactive trigger queued in PA0003 from <b>${E(retroInfo.retroYm)}</b> (${E(reason)}).</span>`);
+  } else {
+    H($('#msg'), `<span class=ok>Saved employee ${E(e.id)} (${E(e.name)}).</span>`);
   }
 }
+
 function edit(id) {
   const e = S.emps.find(x => x.id == id);
   if (!e) return;
-  F.forEach(f => $('#f_' + f).value = e[f] ?? '');
+  F.forEach(f => {
+    const el = $('#f_' + f);
+    if (!el) return;
+    el.value = f === 'status' ? (e.status || 'Active') : (e[f] ?? '');
+  });
+  STAT_FORM_FIELDS.forEach(k => {
+    const el = $('#f_' + k);
+    if (!el) return;
+    el.value = k === 'taxRegime' ? (e.taxRegime === 'OLD' ? 'OLD' : 'NEW') : (e[k] ?? '');
+  });
+  if ($('#f_pfHigher')) $('#f_pfHigher').checked = !!e.pfHigher;
+  if ($('#emp_edit_badge')) {
+    $('#emp_edit_badge').textContent = `Editing ${e.id} — ${e.name}`;
+    $('#emp_edit_badge').className = 'pill wn';
+  }
   const hist = ensureEmpHistory(e);
   const ps = S.payrollStatus?.[id];
   const cl = S.claims?.[id] || 0;

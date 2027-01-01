@@ -1,4 +1,4 @@
-# PayCore Lab (v8.1)
+# PayCore Lab (v8.2)
 
 Offline-first India Payroll Engine featuring Complete Statutory Personal Income Tax (**Income-tax Act, 2025 & Income-tax Rules, 2026** for Tax Year 2026–27), Bi-Temporal Retroactive Accounting (`For-Period / In-Period`), Payroll Control Record (`PA03`), Time Management Interfaces (Kronos / SAP / Workday / ADP / Biometric), Universal Multi-ERP Migration Studio, Automated Validation Engine, and Statutory/Enterprise Reporting Suite.
 
@@ -13,7 +13,7 @@ Offline-first India Payroll Engine featuring Complete Statutory Personal Income 
 - **Single-Period & Multi-Period Execution (`Run` Tab):** Execute Single Period, Month Range, Quarter (3 Mo), Full FY (12 Mo), or Custom Non-Contiguous Periods, protected by the 4-stage Payroll Control Record (`PA03`).
 - **Time Management Interfaces (`Time` Tab):** Native auto-detection for UKG/Kronos, SAP Time (`PA2001`/`PA2010`), Workday, ADP, and Biometric/India HRMS exports with configurable OT & shift allowance rules.
 - **Statutory Filings, Enterprise Reports & Executive PDF Payslips (`Reports` Tab):** EPFO ECR (`#~#` `.txt`), ESIC CSV, Professional Tax, Challan 281, Form 138 / 24Q e-Filing CSV (with exact Surcharge & 206AA), itemized **Form 130 (Form 16) Part B** PDFs, Retroactive Arrears Register, Payroll Register, CWTR, Bank NEFT/RTGS, Balanced GL, Custom Report Builder, and Executive Portrait A4 Payslips with Amount in Words & Retro Breakdown.
-- **Instant-Update Offline PWA:** Network-first Service Worker (`paycore-lab-v8.1`) ensures GitHub Pages updates load immediately on a single refresh while remaining fully functional offline.
+- **Instant-Update Offline PWA:** Network-first Service Worker (`paycore-lab-v8.2`) ensures GitHub Pages updates load immediately on a single refresh while remaining fully functional offline.
 
 ## Deployment (GitHub Pages)
 1. Push all files to the `main` branch.
